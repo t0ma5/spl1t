@@ -17,6 +17,7 @@ import {
   getGroupForExport,
   getGroups,
   materializeDueRecurringExpenses,
+  ParticipantsHaveExpensesError,
   updateExpense,
   updateGroup,
 } from '@/lib/api'
@@ -385,7 +386,7 @@ describe('api + memory repository', () => {
         fixedExpenseDateGroups: false,
         participants: [{ id: group.participants[0].id, name: 'Ada' }],
       }),
-    ).rejects.toThrow(/Cannot remove/)
+    ).rejects.toEqual(new ParticipantsHaveExpensesError(['Bob']))
   })
 
   it('lists group summaries without requiring a full expense graph', async () => {

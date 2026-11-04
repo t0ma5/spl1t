@@ -1521,10 +1521,16 @@ export function ExpenseForm({
                                             }
                                             placeholder={
                                               (cleared &&
-                                                exchangeRate.data &&
+                                                Number(
+                                                  form.watch('conversionRate'),
+                                                ) &&
                                                 convertToOriginalCurrency(
                                                   Number(row?.shares),
-                                                  exchangeRate.data,
+                                                  Number(
+                                                    form.watch(
+                                                      'conversionRate',
+                                                    ),
+                                                  ),
                                                   originalCurrency,
                                                 )) ||
                                               undefined
@@ -1542,16 +1548,24 @@ export function ExpenseForm({
                                               )
                                               const originalAmount =
                                                 Number(value)
+                                              // The custom rate when one is
+                                              // set, the fetched one otherwise:
+                                              // the rate the total uses.
+                                              const conversionRate = Number(
+                                                form.getValues(
+                                                  'conversionRate',
+                                                ),
+                                              )
                                               let convertedAmount = ''
                                               if (
                                                 value !== '' &&
                                                 !Number.isNaN(originalAmount) &&
-                                                exchangeRate.data
+                                                conversionRate
                                               ) {
                                                 convertedAmount =
                                                   convertToGroupCurrency(
                                                     originalAmount,
-                                                    exchangeRate.data,
+                                                    conversionRate,
                                                     groupCurrency,
                                                   ) ?? ''
                                               }

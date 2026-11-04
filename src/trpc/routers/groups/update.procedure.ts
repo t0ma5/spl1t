@@ -1,4 +1,4 @@
-import { updateGroup } from '@/lib/api'
+import { ParticipantsHaveExpensesError, updateGroup } from '@/lib/api'
 import { getRepository } from '@/lib/db'
 import {
   assertGroupUnlocked,
@@ -48,7 +48,16 @@ export const updateGroupProcedure = baseProcedure
         }
       }
     }
-    await updateGroup(groupId, groupFormValues, participantId)
+    try {
+      await updateGroup(groupId, groupFormValues, participantId)
+    } catch (error) {
+      // The form hides remove for participants on expenses, but only for the
+      // expenses it knew of when it loaded. CONFLICT lets it reload and say so.
+      if (error instanceof ParticipantsHaveExpensesError) {
+        throw new TRPCError({ code: 'CONFLICT', message: error.message })
+      }
+      throw error
+    }
     if (groupFormValues.newPin) {
       await clearPinFailures(groupId)
       await setUnlockCookie(groupId)

@@ -820,6 +820,15 @@ export async function updateExpense(
   return result
 }
 
+/** A group update tried to remove participants who are part of expenses. */
+export class ParticipantsHaveExpensesError extends Error {
+  constructor(public names: string[]) {
+    super(
+      `Cannot remove ${names.join(', ')}: still on an expense. Reassign or delete those expenses first.`,
+    )
+  }
+}
+
 export async function updateGroup(
   groupId: string,
   groupFormValues: GroupFormValues,
@@ -883,12 +892,9 @@ export async function updateGroup(
         removed.length > 0
           ? new Set(await getRepository().listExpenseParticipantIds(groupId))
           : new Set<string>()
-      for (const existing of removed) {
-        if (referencedIds.has(existing.id)) {
-          throw new Error(
-            `Cannot remove ${existing.name}: they are still on an expense. Reassign or delete those expenses first.`,
-          )
-        }
+      const onExpenses = removed.filter((p) => referencedIds.has(p.id))
+      if (onExpenses.length > 0) {
+        throw new ParticipantsHaveExpensesError(onExpenses.map((p) => p.name))
       }
 
       const existingById = new Map(group.participants.map((p) => [p.id, p]))
