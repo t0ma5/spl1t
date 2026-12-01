@@ -19,6 +19,8 @@ import {
   type GroupDocument,
 } from '@/lib/kv/types'
 import { nextPinAttemptState } from '@/lib/pin-attempt'
+import { randomId } from '@/lib/randomId'
+import { normalizeTagName, uniqueExpenseTags } from '@/lib/tags'
 
 function clone<T>(value: T): T {
   return structuredClone(value)
@@ -52,11 +54,25 @@ function applyExpenseOptions(
   let next = sortExpenses(expenses)
   const filter = options?.filter?.trim().toLowerCase()
   if (filter) {
+    const tagFilter = normalizeTagName(filter)
     next = next.filter(
       (expense) =>
         expense.title.toLowerCase().includes(filter) ||
-        (expense.notes ?? '').toLowerCase().includes(filter),
+        (expense.notes ?? '').toLowerCase().includes(filter) ||
+        (expense.tags ?? []).some((tag) =>
+          normalizeTagName(tag.name).includes(tagFilter),
+        ),
     )
+  }
+  const tagIds = new Set(options?.tagIds ?? [])
+  if (tagIds.size > 0 || options?.untagged) {
+    next = next.filter((expense) => {
+      const tags = expense.tags ?? []
+      return (
+        (options?.untagged && tags.length === 0) ||
+        tags.some((tag) => tag.id !== undefined && tagIds.has(tag.id))
+      )
+    })
   }
   if (options?.after) {
     const after = options.after
@@ -96,6 +112,36 @@ export function createMemoryRepository(
 ): GroupRepository {
   const groups = new Map<string, GroupDocument>()
   const pinAttempts = new Map<string, PinAttemptState>()
+  const tagsByGroup = new Map<string, { id: string; name: string }[]>()
+
+  /**
+   * Same rules as the SQL writes: a tag id links only while the tag exists,
+   * a bare name reuses the group's tag of that name or creates it.
+   */
+  function resolveTags(groupId: string, expenses: Expense[]): Expense[] {
+    const store = tagsByGroup.get(groupId) ?? []
+    tagsByGroup.set(groupId, store)
+    return expenses.map((expense) => {
+      const tags: { id: string; name: string }[] = []
+      for (const tag of uniqueExpenseTags(expense.tags ?? [])) {
+        let stored = tag.id
+          ? store.find((item) => item.id === tag.id)
+          : store.find(
+              (item) =>
+                normalizeTagName(item.name) === normalizeTagName(tag.name),
+            )
+        if (!stored && !tag.id) {
+          stored = { id: randomId(), name: tag.name.trim() }
+          store.push(stored)
+        }
+        if (stored && !tags.some((item) => item.id === stored!.id)) {
+          tags.push({ ...stored })
+        }
+      }
+      tags.sort((a, b) => a.name.localeCompare(b.name))
+      return { ...expense, tags }
+    })
+  }
 
   for (const group of seed) {
     groups.set(group.id, clone(group))
@@ -197,6 +243,25 @@ export function createMemoryRepository(
           })),
       )
     },
+    async listTags(groupId) {
+      const group = groups.get(groupId)
+      if (!group || group.deletedAt) return []
+      return clone(tagsByGroup.get(groupId) ?? []).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      )
+    },
+    async deleteTag(groupId, tagId) {
+      const group = groups.get(groupId)
+      if (!group || group.deletedAt) return false
+      const store = tagsByGroup.get(groupId) ?? []
+      const index = store.findIndex((tag) => tag.id === tagId)
+      if (index < 0) return false
+      store.splice(index, 1)
+      for (const expense of group.expenses) {
+        expense.tags = (expense.tags ?? []).filter((tag) => tag.id !== tagId)
+      }
+      return true
+    },
     async hasDueRecurring(groupId, nowIso) {
       const group = groups.get(groupId)
       if (!group || group.deletedAt) return false
@@ -222,13 +287,21 @@ export function createMemoryRepository(
     },
     async create(group) {
       if (groups.has(group.id)) throw new Error(`Group exists: ${group.id}`)
-      groups.set(group.id, clone({ ...group, version: group.version ?? 0 }))
+      groups.set(
+        group.id,
+        clone({
+          ...group,
+          expenses: resolveTags(group.id, group.expenses),
+          version: group.version ?? 0,
+        }),
+      )
     },
     async save(group, expectedVersion, previous) {
       const existing = groups.get(group.id)
       if (!existing) return 'conflict'
       if ((existing.version ?? 0) !== expectedVersion) return 'conflict'
       const version = expectedVersion + 1
+      group = { ...group, expenses: resolveTags(group.id, group.expenses) }
       if (previous) {
         // Patch the stored rows, like D1 does: `previous` may be a meta-only
         // snapshot with empty expense and activity lists.
@@ -264,10 +337,10 @@ export function createMemoryRepository(
         participants: [],
         deleteParticipantIds: [],
         deleteExpenseIds: mutation.deleteExpenseIds ?? [],
-        upsertExpenses: [
+        upsertExpenses: resolveTags(groupId, [
           ...(mutation.insertExpenses ?? []),
           ...(mutation.upsertExpenses ?? []),
-        ],
+        ]),
         deleteActivityIds: [],
         insertActivities: mutation.insertActivities ?? [],
       })

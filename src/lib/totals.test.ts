@@ -36,6 +36,7 @@ function makeExpense(partial: Partial<ExpenseListItem>): ExpenseListItem {
     paidBy: [{ id: 'alice', name: 'Alice', amount: 0 }],
     paidFor: [],
     recurrenceRule: null,
+    tags: [],
     _count: { documents: 0 },
     originalAmount: null,
     originalCurrency: null,

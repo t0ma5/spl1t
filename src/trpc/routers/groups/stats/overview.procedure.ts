@@ -4,6 +4,7 @@ import {
   getGroupExpenses,
 } from '@/lib/api'
 import { assertGroupUnlocked } from '@/lib/group-access'
+import { getSpendingByTag } from '@/lib/tags'
 import {
   filterExpensesByDateRange,
   getRecurringSpending,
@@ -57,6 +58,7 @@ export const getStatsOverviewProcedure = baseProcedure
       months: getSpendingOverTime(expenses),
       participants: getSpendingByParticipant(participants, expenses),
       categories: getSpendingByCategory(expenses),
+      tags: getSpendingByTag(expenses),
       recurring: getRecurringSpending(recurringExpenses),
     }
   })

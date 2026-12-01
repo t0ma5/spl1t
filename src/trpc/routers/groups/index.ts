@@ -14,6 +14,10 @@ import {
   importTricountProcedure,
 } from '@/trpc/routers/groups/import.procedure'
 import { groupStatsRouter } from '@/trpc/routers/groups/stats'
+import {
+  deleteGroupTagProcedure,
+  listGroupTagsProcedure,
+} from '@/trpc/routers/groups/tags.procedure'
 import { updateGroupProcedure } from '@/trpc/routers/groups/update.procedure'
 import { verifyGroupPinProcedure } from '@/trpc/routers/groups/verifyPin.procedure'
 import { getGroupDetailsProcedure } from './getDetails.procedure'
@@ -24,6 +28,8 @@ export const groupsRouter = createTRPCRouter({
   balances: groupBalancesRouter,
   stats: groupStatsRouter,
   activities: activitiesRouter,
+  tags: listGroupTagsProcedure,
+  deleteTag: deleteGroupTagProcedure,
 
   get: getGroupProcedure,
   getDetails: getGroupDetailsProcedure,

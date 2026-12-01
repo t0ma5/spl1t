@@ -396,6 +396,9 @@
   },
   "Stats": {
     "title": "Stats",
+    "ExpensesDialog": {
+      "paidBy": "Paid by {name}"
+    },
     "range": {
       "label": "Period",
       "all": "All time",
@@ -507,6 +510,60 @@
       }
     }
   },
+  "Recurring": {
+    "title": "Recurring",
+    "description": "Expenses that repeat automatically in this group.",
+    "noRecurring": "There are no recurring expenses in this group.",
+    "paidBy": "Paid by <strong>{paidBy}</strong>",
+    "next": "Next on {date}",
+    "back": "Recurring expenses",
+    "edit": "Edit",
+    "history": "History",
+    "latest": "latest",
+    "stopped": "This expense no longer repeats.",
+    "notFound": "This recurring expense was not found.",
+    "StopPopup": {
+      "label": "Stop recurring",
+      "title": "Stop this recurring expense?",
+      "description": "No new expenses will be created. The existing ones are kept.",
+      "yes": "Stop",
+      "cancel": "Cancel",
+      "ErrorToast": {
+        "title": "Could not stop this recurring expense",
+        "description": "It was changed in the meantime. Check it and try again."
+      }
+    }
+  },
+  "Tags": {
+    "label": "Tags",
+    "description": "Optional labels to find and group expenses. They do not change balances.",
+    "select": "Select tags",
+    "selectOrAdd": "Select or add tags",
+    "search": "Search tags",
+    "searchOrAdd": "Search or add a tag",
+    "create": "Add \"{name}\"",
+    "empty": "No tags yet.",
+    "invalidName": "Use 1 to 50 characters, on one line.",
+    "limit": "At most {count} tags per expense.",
+    "remove": "Remove {name}",
+    "delete": "Delete tag {name}",
+    "deleteTitle": "Delete the tag \"{name}\"?",
+    "deleteDescription": "It is removed from every expense in this group. The expenses themselves are kept.",
+    "deleteConfirm": "Delete",
+    "deleteCancel": "Cancel",
+    "deleting": "Deleting…",
+    "deleteError": "Could not delete the tag.",
+    "filter": "Filter by tag",
+    "untagged": "Untagged",
+    "clear": "Clear filters",
+    "noResults": "No expenses match these filters.",
+    "spending": "Spending by tag",
+    "overlap": "An expense with several tags counts under each of them. Reimbursements are left out.",
+    "noSpending": "No spending for this tag.",
+    "details": "Expenses with this tag in the selected period.",
+    "showExpenses": "Show the expenses tagged {name}",
+    "loadError": "Could not load these expenses."
+  },
   "Activity": {
     "title": "History",
     "description": "Overview of all activity in this group.",
@@ -555,6 +612,8 @@
     "unexpectedError": "Could not check the PIN. Check your connection and try again."
   },
   "SchemaErrors": {
+    "invalidTagName": "Tag names have 1 to 50 characters, on one line.",
+    "tooManyTags": "At most 10 tags per expense.",
     "min1": "Enter at least one character.",
     "min2": "Enter at least two characters.",
     "max5": "Enter at most five characters.",

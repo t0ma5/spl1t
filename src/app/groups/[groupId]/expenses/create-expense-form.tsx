@@ -114,6 +114,7 @@ export function CreateExpenseForm({
         utils.groups.stats.invalidate()
         utils.groups.balances.invalidate()
         utils.groups.activities.invalidate()
+        utils.groups.tags.invalidate()
         router.push(`/groups/${group.id}`)
       }}
       runtimeFeatureFlags={runtimeFeatureFlags}

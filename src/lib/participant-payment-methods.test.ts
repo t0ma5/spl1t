@@ -68,7 +68,7 @@ describe('participant payment methods', () => {
     ).toEqual([{ type: 'mobilepay', phone: '+358401234567' }])
 
     const exported = await getGroupForExport(group.id)
-    expect(exported?.exportVersion).toBe(4)
+    expect(exported?.exportVersion).toBe(5)
     const imported = await createGroupFromImport(
       groupImportSchema.parse(JSON.parse(JSON.stringify(exported))),
     )

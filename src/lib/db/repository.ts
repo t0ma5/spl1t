@@ -43,6 +43,10 @@ export type ExpenseListOptions = {
   after?: ExpenseListCursor
   length?: number
   filter?: string
+  /** Expenses with any of these tags (OR with `untagged`). */
+  tagIds?: string[]
+  /** Expenses without any tag (OR with `tagIds`). */
+  untagged?: boolean
   /** Default true. Balances/stats skip documents and recurring links. */
   documents?: boolean
   recurring?: boolean
@@ -87,6 +91,13 @@ export interface GroupRepository {
   listActiveRecurring(
     groupId: string,
   ): Promise<Pick<Expense, 'amount' | 'recurrenceRule' | 'isReimbursement'>[]>
+  /** The group's tags, by name. */
+  listTags(groupId: string): Promise<{ id: string; name: string }[]>
+  /**
+   * Delete one tag of the group and unlink it from every expense. False when
+   * the group is gone or has no such tag.
+   */
+  deleteTag(groupId: string, tagId: string): Promise<boolean>
   /** Cheap check so list pages do not hydrate the group when nothing is due. */
   hasDueRecurring(groupId: string, nowIso: string): Promise<boolean>
   /**

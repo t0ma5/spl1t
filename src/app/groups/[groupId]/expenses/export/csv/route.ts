@@ -56,6 +56,7 @@ export async function GET(
     { label: 'Conversion rate', value: 'conversionRate' },
     { label: 'Split mode', value: 'splitMode' },
     { label: 'Paid By', value: 'paidBy' },
+    { label: 'Tags', value: 'tags' },
     // Keyed by id: a participant named "amount" or "date" (or two with the
     // same name in an old group) must not overwrite another column.
     ...group.participants.map((participant) => ({
@@ -108,6 +109,8 @@ export async function GET(
           : null,
       splitMode: splitModeLabel[expense.splitMode],
       paidBy: escapeCsvCell(payerNames),
+      // Already sorted by name in the export.
+      tags: escapeCsvCell(expense.tags.join(', ')),
     }
 
     for (const participant of group.participants) {

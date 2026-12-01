@@ -3,10 +3,12 @@ import { getStatsCategoryExpensesProcedure } from '@/trpc/routers/groups/stats/c
 import { getGroupStatsProcedure } from '@/trpc/routers/groups/stats/get.procedure'
 import { getStatsMonthExpensesProcedure } from '@/trpc/routers/groups/stats/month-expenses.procedure'
 import { getStatsOverviewProcedure } from '@/trpc/routers/groups/stats/overview.procedure'
+import { getStatsTagExpensesProcedure } from '@/trpc/routers/groups/stats/tag-expenses.procedure'
 
 export const groupStatsRouter = createTRPCRouter({
   get: getGroupStatsProcedure,
   overview: getStatsOverviewProcedure,
   categoryExpenses: getStatsCategoryExpensesProcedure,
   monthExpenses: getStatsMonthExpensesProcedure,
+  tagExpenses: getStatsTagExpensesProcedure,
 })

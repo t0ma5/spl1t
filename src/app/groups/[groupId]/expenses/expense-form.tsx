@@ -2,6 +2,7 @@ import { AmountInput } from '@/components/amount-input'
 import { CategorySelector } from '@/components/category-selector'
 import { CurrencySelector } from '@/components/currency-selector'
 import { ExpenseDocumentsInput } from '@/components/expense-documents-input'
+import { ExpenseTagSelector } from '@/components/group-tag-selector'
 import { Money } from '@/components/money'
 import { SubmitButton } from '@/components/submit-button'
 import { Button } from '@/components/ui/button'
@@ -56,6 +57,7 @@ import {
   expenseFormSchema,
 } from '@/lib/schemas'
 import { distributeAmount, distributeWeighted } from '@/lib/shares'
+import { EXPENSE_TAGS_MAX } from '@/lib/tags'
 import { calculateShare } from '@/lib/totals'
 import {
   amountAsDecimal,
@@ -66,6 +68,7 @@ import {
   getCurrencyFromGroup,
   getTodayForDateInput,
 } from '@/lib/utils'
+import { trpc } from '@/trpc/client'
 import { AppRouterOutput } from '@/trpc/routers/_app'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ChevronRight, Copy, Save, UserMinus, UserPlus } from 'lucide-react'
@@ -292,6 +295,8 @@ function expenseToFormValues(
     isReimbursement: expense.isReimbursement,
     documents: mode === 'duplicate' ? [] : expense.documents,
     notes: expense.notes ?? '',
+    // A copy keeps the tags: it is usually the same kind of spending.
+    tags: (expense.tags ?? []).map(({ id, name }) => ({ id, name })),
     recurrenceRule:
       mode === 'duplicate'
         ? RecurrenceRule.NONE
@@ -323,6 +328,8 @@ export function ExpenseForm({
   runtimeFeatureFlags: RuntimeFeatureFlags
 }) {
   const t = useTranslations('ExpenseForm')
+  const tTags = useTranslations('Tags')
+  const { data: tagsData } = trpc.groups.tags.useQuery({ groupId: group.id })
   const locale = useLocale() as Locale
   const isCreate = expense === undefined
   const searchParams = useSearchParams()
@@ -395,6 +402,7 @@ export function ExpenseForm({
               saveDefaultSplittingOptions: false,
               documents: [],
               notes: '',
+              tags: [],
               recurrenceRule: RecurrenceRule.NONE,
             }
           : {
@@ -431,6 +439,7 @@ export function ExpenseForm({
                   ]
                 : [],
               notes: '',
+              tags: [],
               recurrenceRule: RecurrenceRule.NONE,
             },
   })
@@ -1305,6 +1314,28 @@ export function ExpenseForm({
                   <FormDescription>
                     {t(`${sExpense}.recurrenceRule.description`)}
                   </FormDescription>
+                  <FormMessage />
+                </FormItem>
+              )}
+            />
+            <FormField
+              control={form.control}
+              name="tags"
+              render={({ field }) => (
+                <FormItem className="order-8 sm:col-start-2">
+                  <FormLabel>{tTags('label')}</FormLabel>
+                  <FormControl>
+                    <ExpenseTagSelector
+                      groupId={group.id}
+                      onBlur={field.onBlur}
+                      value={field.value ?? []}
+                      options={tagsData?.tags ?? []}
+                      onValueChange={field.onChange}
+                      allowCreate
+                      maxTags={EXPENSE_TAGS_MAX}
+                    />
+                  </FormControl>
+                  <FormDescription>{tTags('description')}</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}

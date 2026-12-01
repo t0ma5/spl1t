@@ -22,6 +22,7 @@ import {
   type ExpenseDocument,
   type ExpensePaidBy,
   type ExpensePaidFor,
+  type ExpenseTag,
   getExpensePaidBy,
   type GroupDocument,
   RecurrenceRule,
@@ -29,6 +30,8 @@ import {
   SplitMode,
 } from '@/lib/kv/types'
 import { parsePaymentMethods } from '@/lib/payment-methods'
+import { randomId } from '@/lib/randomId'
+import { normalizeTagName, TAG_FILTER_MAX, uniqueExpenseTags } from '@/lib/tags'
 
 type GroupRow = {
   id: string
@@ -78,6 +81,8 @@ type ExpenseRow = {
   created_at: string
   notes: string | null
   recurrence_rule: string | null
+  /** Added by migration 0007. */
+  recurring_series_id?: string | null
 }
 
 function bool01(value: boolean | null | undefined): number {
@@ -207,7 +212,8 @@ function expenseInserts(
           created_at = excluded.created_at,
           notes = excluded.notes,
           recurrence_rule = excluded.recurrence_rule,
-          search_text = excluded.search_text
+          search_text = excluded.search_text,
+          recurring_series_id = excluded.recurring_series_id
          WHERE expenses.group_id = excluded.group_id`
   const stmts: SqlStatement[] = [
     db
@@ -215,8 +221,9 @@ function expenseInserts(
         `INSERT INTO expenses (
           id, group_id, expense_date, title, category_id, amount,
           original_amount, original_currency, conversion_rate, is_reimbursement,
-          split_mode, created_at, notes, recurrence_rule, search_text
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          split_mode, created_at, notes, recurrence_rule, search_text,
+          recurring_series_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ${onConflict}`,
       )
       .bind(
@@ -235,6 +242,7 @@ function expenseInserts(
         expense.notes,
         expense.recurrenceRule,
         expenseSearchText(expense.title, expense.notes),
+        expense.recurringSeriesId ?? null,
       ),
   ]
   for (const paidBy of getExpensePaidBy(expense)) {
@@ -303,6 +311,50 @@ function expenseInserts(
         ),
     )
   }
+  stmts.push(...expenseTagInserts(db, groupId, expense))
+  return stmts
+}
+
+/**
+ * Link an expense to its tags. A tag with an id is linked only while it still
+ * exists in this group, so a stale selection cannot bring back a deleted tag.
+ * A name without an id reuses the group's tag of that name or creates it.
+ */
+function expenseTagInserts(
+  db: SqlDatabase,
+  groupId: string,
+  expense: GroupDocument['expenses'][number],
+): SqlStatement[] {
+  const stmts: SqlStatement[] = []
+  for (const tag of uniqueExpenseTags(expense.tags ?? [])) {
+    if (tag.id) {
+      stmts.push(
+        db
+          .prepare(
+            `INSERT OR IGNORE INTO expense_tags (expense_id, tag_id)
+             SELECT ?, id FROM tags WHERE id = ? AND group_id = ?`,
+          )
+          .bind(expense.id, tag.id, groupId),
+      )
+      continue
+    }
+    const normalizedName = normalizeTagName(tag.name)
+    stmts.push(
+      db
+        .prepare(
+          `INSERT INTO tags (id, group_id, name, normalized_name)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(group_id, normalized_name) DO NOTHING`,
+        )
+        .bind(randomId(), groupId, tag.name.trim(), normalizedName),
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO expense_tags (expense_id, tag_id)
+           SELECT ?, id FROM tags WHERE group_id = ? AND normalized_name = ?`,
+        )
+        .bind(expense.id, groupId, normalizedName),
+    )
+  }
   return stmts
 }
 
@@ -335,6 +387,7 @@ function expenseChildDeletes(
     db
       .prepare('DELETE FROM expense_documents WHERE expense_id = ?')
       .bind(expenseId),
+    db.prepare('DELETE FROM expense_tags WHERE expense_id = ?').bind(expenseId),
     db
       .prepare(
         'DELETE FROM recurring_expense_links WHERE current_frame_expense_id = ?',
@@ -391,6 +444,11 @@ function childPatchStatements(
       ...inDeletes(
         db,
         'DELETE FROM expense_documents WHERE expense_id IN',
+        patch.deleteExpenseIds,
+      ),
+      ...inDeletes(
+        db,
+        'DELETE FROM expense_tags WHERE expense_id IN',
         patch.deleteExpenseIds,
       ),
       ...inDeletes(
@@ -469,6 +527,11 @@ function expenseMutationStatements(
       ),
       ...inDeletes(
         db,
+        'DELETE FROM expense_tags WHERE expense_id IN',
+        deleteExpenseIds,
+      ),
+      ...inDeletes(
+        db,
         'DELETE FROM recurring_expense_links WHERE current_frame_expense_id IN',
         deleteExpenseIds,
       ),
@@ -504,6 +567,12 @@ function childDeletes(db: SqlDatabase, groupId: string): SqlStatement[] {
     db
       .prepare(
         'DELETE FROM expense_documents WHERE expense_id IN (SELECT id FROM expenses WHERE group_id = ?)',
+      )
+      .bind(groupId),
+    // Tag rows stay: the expenses written back next still link to them by id.
+    db
+      .prepare(
+        'DELETE FROM expense_tags WHERE expense_id IN (SELECT id FROM expenses WHERE group_id = ?)',
       )
       .bind(groupId),
     db
@@ -613,6 +682,7 @@ function rowToExpense(
   paidForByExpense: Map<string, ExpensePaidFor[]>,
   documentsByExpense: Map<string, ExpenseDocument[]>,
   recurringByExpense: Map<string, RecurringExpenseLink>,
+  tagsByExpense: Map<string, ExpenseTag[]>,
 ): Expense {
   return {
     id: row.id,
@@ -634,6 +704,8 @@ function rowToExpense(
     paidFor: paidForByExpense.get(row.id) ?? [],
     documents: documentsByExpense.get(row.id) ?? [],
     recurringExpenseLink: recurringByExpense.get(row.id) ?? null,
+    recurringSeriesId: row.recurring_series_id ?? null,
+    tags: tagsByExpense.get(row.id) ?? [],
   }
 }
 
@@ -749,6 +821,27 @@ async function hydrateExpenses(
     }
   }
 
+  const tagsByExpense = new Map<string, ExpenseTag[]>()
+  const tagRows = await selectWhereIdIn<{
+    expense_id: string
+    id: string
+    name: string
+  }>(
+    db,
+    `SELECT et.expense_id, t.id, t.name FROM expense_tags et
+     INNER JOIN tags t ON t.id = et.tag_id
+     WHERE et.expense_id IN`,
+    expenseIds,
+  )
+  for (const row of tagRows) {
+    const list = tagsByExpense.get(row.expense_id) ?? []
+    list.push({ id: row.id, name: row.name })
+    tagsByExpense.set(row.expense_id, list)
+  }
+  for (const list of Array.from(tagsByExpense.values())) {
+    list.sort((a, b) => a.name.localeCompare(b.name))
+  }
+
   return expenseRows.map((row) =>
     rowToExpense(
       row,
@@ -756,6 +849,7 @@ async function hydrateExpenses(
       paidForByExpense,
       documentsByExpense,
       recurringByExpense,
+      tagsByExpense,
     ),
   )
 }
@@ -833,6 +927,51 @@ function expenseSearchPattern(filter: string): string {
 // covers their ASCII letters until scripts/backfill-search-text.mjs runs.
 const EXPENSE_SEARCH_SQL = `(IFNULL(search_text, LOWER(title) || char(10) || LOWER(IFNULL(notes, ''))) LIKE ? ESCAPE '\\')`
 
+// A search also matches an expense whose tag name contains the text.
+const EXPENSE_TAG_SEARCH_SQL = `EXISTS (
+  SELECT 1 FROM expense_tags et INNER JOIN tags t ON t.id = et.tag_id
+  WHERE et.expense_id = expenses.id AND t.normalized_name LIKE ? ESCAPE '\\'
+)`
+
+function expenseSearchClause(filter: string): {
+  sql: string
+  binds: unknown[]
+} {
+  return {
+    sql: `(${EXPENSE_SEARCH_SQL} OR ${EXPENSE_TAG_SEARCH_SQL})`,
+    binds: [
+      expenseSearchPattern(filter),
+      expenseSearchPattern(normalizeTagName(filter)),
+    ],
+  }
+}
+
+/**
+ * Named tags and "untagged" match with OR, like upstream #711; the text
+ * search narrows that further with AND.
+ */
+function expenseTagFilterClause(
+  tagIds: string[] | undefined,
+  untagged: boolean | undefined,
+): { sql: string; binds: unknown[] } | null {
+  const parts: string[] = []
+  const binds: unknown[] = []
+  const ids = Array.from(new Set(tagIds ?? [])).slice(0, TAG_FILTER_MAX)
+  if (ids.length > 0) {
+    parts.push(
+      `EXISTS (SELECT 1 FROM expense_tags et WHERE et.expense_id = expenses.id AND et.tag_id IN (${ids.map(() => '?').join(',')}))`,
+    )
+    binds.push(...ids)
+  }
+  if (untagged) {
+    parts.push(
+      'NOT EXISTS (SELECT 1 FROM expense_tags et WHERE et.expense_id = expenses.id)',
+    )
+  }
+  if (parts.length === 0) return null
+  return { sql: `(${parts.join(' OR ')})`, binds }
+}
+
 async function selectExpenseRows(
   db: SqlDatabase,
   groupId: string,
@@ -842,8 +981,14 @@ async function selectExpenseRows(
   const clauses = ['group_id = ?']
   const binds: unknown[] = [groupId]
   if (filter) {
-    clauses.push(EXPENSE_SEARCH_SQL)
-    binds.push(expenseSearchPattern(filter))
+    const search = expenseSearchClause(filter)
+    clauses.push(search.sql)
+    binds.push(...search.binds)
+  }
+  const tagFilter = expenseTagFilterClause(options?.tagIds, options?.untagged)
+  if (tagFilter) {
+    clauses.push(tagFilter.sql)
+    binds.push(...tagFilter.binds)
   }
   if (options?.after) {
     clauses.push(
@@ -951,13 +1096,13 @@ export const d1Repository: GroupRepository = {
     if (!(await activeGroupId(db, groupId))) return 0
     const trimmed = filter?.trim()
     if (trimmed) {
-      const pattern = expenseSearchPattern(trimmed)
+      const search = expenseSearchClause(trimmed)
       const row = await db
         .prepare(
           `SELECT COUNT(*) AS n FROM expenses
-           WHERE group_id = ? AND ${EXPENSE_SEARCH_SQL}`,
+           WHERE group_id = ? AND ${search.sql}`,
         )
-        .bind(groupId, pattern)
+        .bind(groupId, ...search.binds)
         .first<{ n: number }>()
       return row?.n ?? 0
     }
@@ -1038,6 +1183,40 @@ export const d1Repository: GroupRepository = {
         (row.recurrence_rule as RecurrenceRule | null) ?? RecurrenceRule.NONE,
       isReimbursement: row.is_reimbursement === 1,
     }))
+  },
+
+  async listTags(groupId) {
+    const db = await getD1()
+    if (!(await activeGroupId(db, groupId))) return []
+    const { results } = await db
+      .prepare('SELECT id, name FROM tags WHERE group_id = ?')
+      .bind(groupId)
+      .all<{ id: string; name: string }>()
+    return results
+      .map((row) => ({ id: row.id, name: row.name }))
+      .sort((a, b) => a.name.localeCompare(b.name))
+  },
+
+  async deleteTag(groupId, tagId) {
+    const db = await getD1()
+    if (!(await activeGroupId(db, groupId))) return false
+    // The link rows go first and explicitly, so this does not depend on
+    // foreign keys being enforced on the connection.
+    return db.transaction(async (tx) => {
+      await tx
+        .prepare(
+          `DELETE FROM expense_tags WHERE tag_id IN (
+             SELECT id FROM tags WHERE id = ? AND group_id = ?
+           )`,
+        )
+        .bind(tagId, groupId)
+        .run()
+      const removed = await tx
+        .prepare('DELETE FROM tags WHERE id = ? AND group_id = ?')
+        .bind(tagId, groupId)
+        .run()
+      return (removed.meta.changes ?? 0) > 0
+    })
   },
 
   async hasDueRecurring(groupId, nowIso) {

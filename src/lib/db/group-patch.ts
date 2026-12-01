@@ -60,6 +60,11 @@ function snapshotExpense(expense: Expense): string {
     link
       ? `${link.id}:${link.nextExpenseCreatedAt}:${link.nextExpenseDate}:${link.anchorDay ?? ''}`
       : '',
+    expense.recurringSeriesId ?? '',
+    (expense.tags ?? [])
+      .map((tag) => `${tag.id ?? ''}:${tag.name}`)
+      .sort()
+      .join(','),
   ].join('\0')
 }
 

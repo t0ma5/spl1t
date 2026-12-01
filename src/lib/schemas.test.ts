@@ -37,6 +37,41 @@ function expenseForm(
   }
 }
 
+describe('trimmed names and titles (upstream #704)', () => {
+  it('rejects a whitespace-only group name and trims a padded one', () => {
+    expect(
+      groupFormSchema.safeParse({ ...groupForm(), name: '    ' }).success,
+    ).toBe(false)
+    const parsed = groupFormSchema.parse({ ...groupForm(), name: '  Trip  ' })
+    expect(parsed.name).toBe('Trip')
+  })
+
+  it('rejects whitespace-only participants and spots padded duplicates', () => {
+    expect(
+      groupFormSchema.safeParse({
+        ...groupForm(),
+        participants: [{ name: '   ' }],
+      }).success,
+    ).toBe(false)
+    const duplicate = groupFormSchema.safeParse({
+      ...groupForm(),
+      participants: [{ name: 'Alice' }, { name: ' Alice ' }],
+    })
+    expect(duplicate.success).toBe(false)
+    if (!duplicate.success) {
+      expect(duplicate.error.issues[0]?.message).toBe(
+        'duplicateParticipantName',
+      )
+    }
+  })
+
+  it('rejects a whitespace-only expense title', () => {
+    expect(
+      expenseFormSchema.safeParse(expenseForm({ title: '     ' })).success,
+    ).toBe(false)
+  })
+})
+
 describe('form input caps', () => {
   it('accepts group information up to 10000 characters and rejects more', () => {
     expect(

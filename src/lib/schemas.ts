@@ -4,6 +4,12 @@ import {
   parsePaymentMethods,
   paymentMethodsSchema,
 } from '@/lib/payment-methods'
+import {
+  EXPENSE_TAGS_MAX,
+  expenseTagsSchema,
+  tagNameSchema,
+  uniqueExpenseTags,
+} from '@/lib/tags'
 import Decimal from 'decimal.js'
 
 import * as z from 'zod'
@@ -13,7 +19,8 @@ export const EXPENSE_NOTES_MAX = 5_000
 
 export const groupFormSchema = z
   .object({
-    name: z.string().min(2, 'min2').max(50, 'max50'),
+    // Trim first, so whitespace-only names fail min2 (upstream #704).
+    name: z.string().trim().min(2, 'min2').max(50, 'max50'),
     information: z.string().max(GROUP_INFORMATION_MAX, 'max10000').optional(),
     currency: z.string().min(1, 'min1').max(5, 'max5'),
     currencyCode: z.union([z.string().length(3).nullish(), z.literal('')]), // ISO-4217 currency code
@@ -30,7 +37,8 @@ export const groupFormSchema = z
       .array(
         z.object({
           id: z.string().max(30).optional(),
-          name: z.string().min(2, 'min2').max(50, 'max50'),
+          // Trimmed, so "Alice " also counts as a duplicate of "Alice".
+          name: z.string().trim().min(2, 'min2').max(50, 'max50'),
           paymentMethods: paymentMethodsSchema.optional(),
         }),
       )
@@ -140,6 +148,7 @@ export const expenseFormSchema = z
         error: (issue) =>
           issue.input === undefined ? 'titleRequired' : undefined,
       })
+      .trim()
       .min(2, 'min2')
       .max(200, 'max200'),
     category: z.coerce.number().int().min(0).max(1000).default(0),
@@ -232,6 +241,8 @@ export const expenseFormSchema = z
       .max(100)
       .default([]),
     notes: z.string().max(EXPENSE_NOTES_MAX, 'max5000').optional(),
+    // Omitted by older clients (offline queue): the stored tags are kept.
+    tags: expenseTagsSchema.optional(),
     recurrenceRule: z
       .enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
       .default('NONE'),
@@ -425,6 +436,19 @@ export const groupImportSchema = z
             .enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
             .nullish(),
           notes: z.string().max(EXPENSE_NOTES_MAX).nullish(),
+          // Tag names (exportVersion 5). Bad names are dropped, not fatal.
+          tags: z
+            .array(z.unknown())
+            .max(EXPENSE_TAGS_MAX * 5)
+            .optional()
+            .transform((names) =>
+              uniqueExpenseTags(
+                (names ?? []).flatMap((name) => {
+                  const parsed = tagNameSchema.safeParse(name)
+                  return parsed.success ? [{ name: parsed.data }] : []
+                }),
+              ).slice(0, EXPENSE_TAGS_MAX),
+            ),
           documents: z
             .array(
               z.object({

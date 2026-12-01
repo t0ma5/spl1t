@@ -70,6 +70,15 @@ export type ExpensePaidBy = {
   amount: number
 }
 
+/**
+ * A tag on an expense. Stored tags always have an id; a name without one is
+ * a new tag the save creates (or reuses, when the group has that name).
+ */
+export type ExpenseTag = {
+  id?: string
+  name: string
+}
+
 export type Expense = {
   id: string
   groupId: string
@@ -91,6 +100,10 @@ export type Expense = {
   paidFor: ExpensePaidFor[]
   documents: ExpenseDocument[]
   recurringExpenseLink: RecurringExpenseLink | null
+  /** First expense of the recurring series this one belongs to. */
+  recurringSeriesId?: string | null
+  /** Sorted by name when read. Missing on rows written before 0007. */
+  tags?: ExpenseTag[]
 }
 
 /** Normalize legacy paidById into a paidBy array (migrate-on-read). */
@@ -180,6 +193,7 @@ export type ExpenseListItem = {
   splitMode: SplitMode
   recurrenceRule: RecurrenceRule | null
   title: string
+  tags: { id: string; name: string }[]
   _count: { documents: number }
 }
 

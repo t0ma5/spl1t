@@ -24,6 +24,7 @@ export const getStatsMonthExpensesProcedure = baseProcedure
         title: expense.title,
         amount: expense.amount,
         expenseDate: expense.expenseDate,
+        paidByName: expense.paidBy.map((payer) => payer.name).join(', '),
       })),
     }
   })

@@ -57,6 +57,7 @@ import {
   GroupImportValues,
 } from '@/lib/schemas'
 import { parseSplitwiseCsv } from '@/lib/splitwise-import'
+import { getExportTagNames } from '@/lib/tags'
 import { parseTricountCsv } from '@/lib/tricount-import'
 import { after } from 'next/server'
 
@@ -428,6 +429,16 @@ function buildExpenseFromForm(
       }
     }),
     recurringExpenseLink,
+    // A series starts when an expense first recurs and keeps its id when
+    // recurrence is turned off and on again (upstream #700).
+    recurringSeriesId: isCreateRecurrence
+      ? (existing?.recurringSeriesId ?? expenseId)
+      : (existing?.recurringSeriesId ?? null),
+    // Omitted by an older client: keep what is stored.
+    tags:
+      expenseFormValues.tags === undefined
+        ? (existing?.tags ?? [])
+        : expenseFormValues.tags.map(({ id, name }) => ({ id, name })),
   }
 }
 
@@ -525,6 +536,7 @@ export async function createGroupFromImport(importValues: GroupImportValues) {
       splitMode: expense.splitMode as SplitMode,
       createdAt: expense.createdAt.toISOString(),
       notes: expense.notes ?? null,
+      tags: expense.tags,
       recurrenceRule: (expense.recurrenceRule as RecurrenceRule | null) ?? null,
       paidFor: expense.paidFor.map(({ participantId, shares }) => {
         const mappedId = participantIdMap.get(participantId)
@@ -1084,6 +1096,8 @@ export async function getGroupExpenses(
     after?: ExpenseListCursor
     length?: number
     filter?: string
+    tagIds?: string[]
+    untagged?: boolean
   },
 ) {
   if (await materializeDueRecurringExpenses(groupId)) {
@@ -1098,6 +1112,8 @@ export async function getGroupExpenses(
     after: options?.after,
     length: options?.length,
     filter: options?.filter,
+    tagIds: options?.tagIds,
+    untagged: options?.untagged,
     documents: !compact,
     recurring: !compact,
   })
@@ -1136,6 +1152,9 @@ export async function getGroupExpenses(
       splitMode: expense.splitMode,
       recurrenceRule: expense.recurrenceRule,
       title: expense.title,
+      tags: (expense.tags ?? []).flatMap((tag) =>
+        tag.id ? [{ id: tag.id, name: tag.name }] : [],
+      ),
       _count: { documents: expense.documents.length },
       listCursor: encodeExpenseCursor({
         expenseDate: expense.expenseDate,
@@ -1191,6 +1210,145 @@ export async function getGroupExpenseCount(groupId: string) {
 export async function getActiveRecurringExpenses(groupId: string) {
   await materializeDueRecurringExpenses(groupId)
   return getRepository().listActiveRecurring(groupId)
+}
+
+function isOpenRecurringFrame(expense: Expense) {
+  return (
+    expense.recurrenceRule != null &&
+    expense.recurrenceRule !== RecurrenceRule.NONE &&
+    expense.recurringExpenseLink?.nextExpenseCreatedAt === null
+  )
+}
+
+function recurringPayerNames(participants: Participant[], expense: Expense) {
+  return getExpensePaidBy(expense)
+    .map((pb) => participantById(participants, pb.participantId)?.name ?? '?')
+    .join(', ')
+}
+
+/**
+ * The current occurrence of every active recurring series, soonest next date
+ * first. Reimbursements are kept, so every series can be managed
+ * (upstream #700).
+ */
+export async function getRecurringExpenseSeries(groupId: string) {
+  await materializeDueRecurringExpenses(groupId)
+  const group = await getRepository().getMeta(groupId)
+  if (!group || group.deletedAt) return []
+  const expenses = await getRepository().listExpenses(groupId, {
+    documents: false,
+  })
+  return expenses
+    .filter(isOpenRecurringFrame)
+    .map((expense) => ({
+      id: expense.id,
+      seriesId: expense.recurringSeriesId ?? expense.id,
+      title: expense.title,
+      amount: expense.amount,
+      originalAmount: expense.originalAmount,
+      originalCurrency: expense.originalCurrency,
+      recurrenceRule: expense.recurrenceRule as RecurrenceRule,
+      isReimbursement: expense.isReimbursement,
+      paidByNames: recurringPayerNames(group.participants, expense),
+      nextExpenseDate: toDate(expense.recurringExpenseLink!.nextExpenseDate),
+    }))
+    .sort(
+      (a, b) =>
+        a.nextExpenseDate.getTime() - b.nextExpenseDate.getTime() ||
+        a.title.localeCompare(b.title),
+    )
+}
+
+/**
+ * Every occurrence of one series, newest first, and the current one while the
+ * series is active. An expense written before series ids existed is found by
+ * its own id.
+ */
+export async function getRecurringExpenseSeriesDetail(
+  groupId: string,
+  seriesId: string,
+) {
+  await materializeDueRecurringExpenses(groupId)
+  const group = await getRepository().getMeta(groupId)
+  if (!group || group.deletedAt) return { current: null, occurrences: [] }
+  const expenses = await getRepository().listExpenses(groupId, {
+    documents: false,
+  })
+  const inSeries = expenses.filter(
+    (expense) =>
+      expense.recurringSeriesId === seriesId || expense.id === seriesId,
+  )
+  const occurrences = inSeries.map((expense) => ({
+    id: expense.id,
+    title: expense.title,
+    amount: expense.amount,
+    expenseDate: toDate(expense.expenseDate),
+  }))
+  const currentExpense = inSeries.find(isOpenRecurringFrame) ?? null
+  const current = currentExpense
+    ? {
+        id: currentExpense.id,
+        title: currentExpense.title,
+        amount: currentExpense.amount,
+        recurrenceRule: currentExpense.recurrenceRule as RecurrenceRule,
+        paidByNames: recurringPayerNames(group.participants, currentExpense),
+        nextExpenseDate: toDate(
+          currentExpense.recurringExpenseLink!.nextExpenseDate,
+        ),
+      }
+    : null
+  return { current, occurrences }
+}
+
+/** The expense is not the open occurrence of an active series (any more). */
+export class RecurringExpenseNotActiveError extends Error {
+  constructor(expenseId: string) {
+    super(`Expense ${expenseId} is not an active recurring expense`)
+  }
+}
+
+/**
+ * End a series: no new occurrences, the existing ones stay. Occurrences that
+ * are already due are created first, so stopping never skips one.
+ */
+export async function stopRecurringExpense(
+  groupId: string,
+  expenseId: string,
+  participantId?: string,
+) {
+  await materializeDueRecurringExpenses(groupId)
+  return withExpenseWrite(groupId, async (meta) => {
+    const existing = await getRepository().getExpense(groupId, expenseId)
+    if (!existing || !isOpenRecurringFrame(existing)) {
+      throw new RecurringExpenseNotActiveError(expenseId)
+    }
+    const stopped: Expense = {
+      ...existing,
+      recurrenceRule: RecurrenceRule.NONE,
+      recurringExpenseLink: null,
+    }
+    return {
+      value: { expenseId },
+      mutation: {
+        upsertExpenses: [stopped],
+        insertActivities: [
+          makeActivity(groupId, ActivityType.UPDATE_EXPENSE, {
+            participantId: actingParticipant(meta.participants, participantId),
+            expenseId,
+            data: existing.title,
+          }),
+        ],
+      },
+    }
+  })
+}
+
+export async function getGroupTags(groupId: string) {
+  return getRepository().listTags(groupId)
+}
+
+export async function deleteGroupTag(groupId: string, tagId: string) {
+  return getRepository().deleteTag(groupId, tagId)
 }
 
 export async function getExpense(groupId: string, expenseId: string) {
@@ -1336,6 +1494,12 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
           shares: paidFor.shares,
         })),
         documents: [],
+        recurringSeriesId:
+          currentExpenseRecord.recurringSeriesId ?? currentExpenseRecord.id,
+        tags: (currentExpenseRecord.tags ?? []).map(({ id, name }) => ({
+          id,
+          name,
+        })),
         recurringExpenseLink: {
           id: newRecurringExpenseLinkId,
           groupId: group.id,
@@ -1401,7 +1565,8 @@ export async function getGroupForExport(groupId: string) {
   ])
 
   return {
-    exportVersion: 4 as const,
+    // 5: expense tags as a sorted list of names.
+    exportVersion: 5 as const,
     id: group.id,
     name: group.name,
     information: group.information,
@@ -1444,6 +1609,7 @@ export async function getGroupForExport(groupId: string) {
         splitMode: expense.splitMode,
         recurrenceRule: expense.recurrenceRule,
         notes: expense.notes,
+        tags: getExportTagNames(expense.tags),
         documents: (expense.documents ?? []).map((document) => ({
           id: document.id,
           url: document.url,

@@ -21,6 +21,7 @@ function expense(
     splitMode: SplitMode.EVENLY,
     recurrenceRule: null,
     title: 'x',
+    tags: [],
     _count: { documents: 0 },
     ...partial,
   }

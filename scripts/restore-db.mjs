@@ -14,6 +14,8 @@ const TABLES = [
   'expense_paid_by',
   'expense_paid_for',
   'expense_documents',
+  'tags',
+  'expense_tags',
   'recurring_expense_links',
   'activities',
 ]

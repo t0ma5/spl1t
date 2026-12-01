@@ -42,6 +42,7 @@ export function EditExpenseForm({
     utils.groups.stats.invalidate()
     utils.groups.balances.invalidate()
     utils.groups.activities.invalidate()
+    utils.groups.tags.invalidate()
   }
 
   if (!group || !categories || !expense) return null
