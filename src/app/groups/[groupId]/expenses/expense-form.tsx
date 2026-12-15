@@ -646,7 +646,15 @@ export function ExpenseForm({
 
   useEffect(() => {
     if (convertFromGroupCurrency || !conversionRequired) return
-    if (!form.getFieldState('originalAmount').isTouched) return
+    // Leave the amount alone until the user edits the original amount or the
+    // conversion rate. Editing only the rate of a saved expense must still
+    // recompute the amount (upstream #726). A fetched rate is set without
+    // marking the field dirty, so opening the form changes nothing.
+    if (
+      !form.getFieldState('originalAmount').isTouched &&
+      !form.getFieldState('conversionRate').isDirty
+    )
+      return
     const originalAmount = form.getValues('originalAmount') ?? 0
     const conversionRate = form.getValues('conversionRate')
 
@@ -695,6 +703,7 @@ export function ExpenseForm({
     form.watch('originalAmount'),
     form.watch('conversionRate'),
     form.getFieldState('originalAmount').isTouched,
+    form.getFieldState('conversionRate').isDirty,
     convertFromGroupCurrency,
     conversionRequired,
   ])
