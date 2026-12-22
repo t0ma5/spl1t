@@ -83,6 +83,9 @@ type ExpenseRow = {
   recurrence_rule: string | null
   /** Added by migration 0007. */
   recurring_series_id?: string | null
+  /** Added by migration 0008. */
+  recurrence_interval?: number
+  recurrence_end_date?: string | null
 }
 
 function bool01(value: boolean | null | undefined): number {
@@ -213,7 +216,9 @@ function expenseInserts(
           notes = excluded.notes,
           recurrence_rule = excluded.recurrence_rule,
           search_text = excluded.search_text,
-          recurring_series_id = excluded.recurring_series_id
+          recurring_series_id = excluded.recurring_series_id,
+          recurrence_interval = excluded.recurrence_interval,
+          recurrence_end_date = excluded.recurrence_end_date
          WHERE expenses.group_id = excluded.group_id`
   const stmts: SqlStatement[] = [
     db
@@ -222,8 +227,8 @@ function expenseInserts(
           id, group_id, expense_date, title, category_id, amount,
           original_amount, original_currency, conversion_rate, is_reimbursement,
           split_mode, created_at, notes, recurrence_rule, search_text,
-          recurring_series_id
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          recurring_series_id, recurrence_interval, recurrence_end_date
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ${onConflict}`,
       )
       .bind(
@@ -243,6 +248,8 @@ function expenseInserts(
         expense.recurrenceRule,
         expenseSearchText(expense.title, expense.notes),
         expense.recurringSeriesId ?? null,
+        expense.recurrenceInterval ?? 1,
+        expense.recurrenceEndDate ?? null,
       ),
   ]
   for (const paidBy of getExpensePaidBy(expense)) {
@@ -705,6 +712,8 @@ function rowToExpense(
     documents: documentsByExpense.get(row.id) ?? [],
     recurringExpenseLink: recurringByExpense.get(row.id) ?? null,
     recurringSeriesId: row.recurring_series_id ?? null,
+    recurrenceInterval: row.recurrence_interval ?? 1,
+    recurrenceEndDate: row.recurrence_end_date ?? null,
     tags: tagsByExpense.get(row.id) ?? [],
   }
 }
@@ -1020,6 +1029,11 @@ async function activeGroupId(
   return Boolean(row)
 }
 
+// A finished series keeps its open link (a later end date resumes it).
+// Without this check it would count as due on every read, forever.
+const NOT_PAST_RECURRENCE_END_SQL = `(e.recurrence_end_date IS NULL
+  OR substr(r.next_expense_date, 1, 10) <= e.recurrence_end_date)`
+
 class VersionConflict extends Error {
   constructor() {
     super('version conflict')
@@ -1161,7 +1175,7 @@ export const d1Repository: GroupRepository = {
     if (!(await activeGroupId(db, groupId))) return []
     const { results } = await db
       .prepare(
-        `SELECT e.amount, e.recurrence_rule, e.is_reimbursement
+        `SELECT e.amount, e.recurrence_rule, e.recurrence_interval, e.is_reimbursement
          FROM expenses e
          INNER JOIN recurring_expense_links r
            ON r.current_frame_expense_id = e.id
@@ -1169,18 +1183,21 @@ export const d1Repository: GroupRepository = {
            AND e.is_reimbursement = 0
            AND r.next_expense_created_at IS NULL
            AND e.recurrence_rule IS NOT NULL
-           AND e.recurrence_rule != ?`,
+           AND e.recurrence_rule != ?
+           AND (e.recurrence_end_date IS NULL OR e.recurrence_end_date >= ?)`,
       )
-      .bind(groupId, RecurrenceRule.NONE)
+      .bind(groupId, RecurrenceRule.NONE, new Date().toISOString().slice(0, 10))
       .all<{
         amount: number
         recurrence_rule: string | null
+        recurrence_interval: number
         is_reimbursement: number
       }>()
     return results.map((row) => ({
       amount: row.amount,
       recurrenceRule:
         (row.recurrence_rule as RecurrenceRule | null) ?? RecurrenceRule.NONE,
+      recurrenceInterval: row.recurrence_interval,
       isReimbursement: row.is_reimbursement === 1,
     }))
   },
@@ -1224,9 +1241,11 @@ export const d1Repository: GroupRepository = {
     if (!(await activeGroupId(db, groupId))) return false
     const row = await db
       .prepare(
-        `SELECT 1 AS ok FROM recurring_expense_links
-         WHERE group_id = ? AND next_expense_created_at IS NULL
-           AND next_expense_date <= ?
+        `SELECT 1 AS ok FROM recurring_expense_links r
+         INNER JOIN expenses e ON e.id = r.current_frame_expense_id
+         WHERE r.group_id = ? AND r.next_expense_created_at IS NULL
+           AND r.next_expense_date <= ?
+           AND ${NOT_PAST_RECURRENCE_END_SQL}
          LIMIT 1`,
       )
       .bind(groupId, nowIso)
@@ -1462,9 +1481,11 @@ export const d1Repository: GroupRepository = {
       .prepare(
         `SELECT DISTINCT r.group_id FROM recurring_expense_links r
          INNER JOIN groups g ON g.id = r.group_id
+         INNER JOIN expenses e ON e.id = r.current_frame_expense_id
          WHERE g.deleted_at IS NULL
            AND r.next_expense_created_at IS NULL
-           AND r.next_expense_date <= ?`,
+           AND r.next_expense_date <= ?
+           AND ${NOT_PAST_RECURRENCE_END_SQL}`,
       )
       .bind(nowIso)
       .all<{ group_id: string }>()

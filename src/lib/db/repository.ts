@@ -87,10 +87,15 @@ export interface GroupRepository {
   expenseIdExists(expenseId: string): Promise<boolean>
   /** Distinct payer/share participant ids — no expense rows. */
   listExpenseParticipantIds(groupId: string): Promise<string[]>
-  /** Active recurring frames (next copy not yet created). */
+  /** Active recurring frames (next copy not yet created, not ended). */
   listActiveRecurring(
     groupId: string,
-  ): Promise<Pick<Expense, 'amount' | 'recurrenceRule' | 'isReimbursement'>[]>
+  ): Promise<
+    Pick<
+      Expense,
+      'amount' | 'recurrenceRule' | 'recurrenceInterval' | 'isReimbursement'
+    >[]
+  >
   /** The group's tags, by name. */
   listTags(groupId: string): Promise<{ id: string; name: string }[]>
   /**

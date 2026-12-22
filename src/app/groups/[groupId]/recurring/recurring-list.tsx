@@ -1,15 +1,14 @@
 'use client'
 
 import { useCurrentGroup } from '@/app/groups/[groupId]/current-group-context'
+import {
+  RecurrenceSchedule,
+  useRecurrenceLabel,
+} from '@/components/recurrence-label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Locale } from '@/i18n/request'
 import { getCurrency } from '@/lib/currency'
-import {
-  cn,
-  formatCurrency,
-  formatDateOnly,
-  getCurrencyFromGroup,
-} from '@/lib/utils'
+import { cn, formatCurrency, getCurrencyFromGroup } from '@/lib/utils'
 import { trpc } from '@/trpc/client'
 import { ChevronRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
@@ -19,6 +18,7 @@ import Link from 'next/link'
 export function RecurringList() {
   const t = useTranslations()
   const locale = useLocale() as Locale
+  const recurrenceLabel = useRecurrenceLabel()
   const { groupId, group } = useCurrentGroup()
   const { data } = trpc.groups.expenses.recurring.list.useQuery({ groupId })
 
@@ -53,8 +53,9 @@ export function RecurringList() {
           <div className="min-w-0 flex-1">
             <div className="mb-1 truncate">{series.title}</div>
             <div className="text-xs text-muted-foreground">
-              {t(
-                `ExpenseForm.Expense.recurrenceRule.${series.recurrenceRule.toLowerCase()}`,
+              {recurrenceLabel(
+                series.recurrenceRule,
+                series.recurrenceInterval,
               )}
               {' · '}
               {t.rich('Recurring.paidBy', {
@@ -84,11 +85,7 @@ export function RecurringList() {
                 </div>
               )}
             <div className="text-xs text-muted-foreground">
-              {t('Recurring.next', {
-                date: formatDateOnly(series.nextExpenseDate, locale, {
-                  dateStyle: 'medium',
-                }),
-              })}
+              <RecurrenceSchedule schedule={series} />
             </div>
           </div>
           <ChevronRight className="hidden h-4 w-4 self-center text-primary sm:block" />

@@ -100,6 +100,22 @@ function parsedNumber(
 
 const inputCoercedToNumber = parsedNumber(Number)
 
+export const RECURRENCE_INTERVAL_MAX = 365
+
+function isRecurrenceInterval(value: number) {
+  return (
+    Number.isInteger(value) && value >= 1 && value <= RECURRENCE_INTERVAL_MAX
+  )
+}
+
+/** A real calendar day written as YYYY-MM-DD. */
+function isDateOnly(value: string) {
+  const date = new Date(`${value}T00:00:00.000Z`)
+  return (
+    !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value
+  )
+}
+
 const paidByAmountSchema = parsedNumber(
   evaluateAmountExpression,
   'amountRequired',
@@ -246,8 +262,30 @@ export const expenseFormSchema = z
     recurrenceRule: z
       .enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
       .default('NONE'),
+    // Both omitted by older clients (offline queue): stored values are kept.
+    recurrenceInterval: inputCoercedToNumber
+      .refine(isRecurrenceInterval, 'recurrenceInterval')
+      .optional(),
+    // YYYY-MM-DD; an emptied date input ('') or null means no end.
+    recurrenceEndDate: z
+      .string()
+      .refine((value) => value === '' || isDateOnly(value), 'invalidDate')
+      .transform((value) => value || null)
+      .nullable()
+      .optional(),
   })
   .superRefine((expense, ctx) => {
+    if (
+      expense.recurrenceRule !== 'NONE' &&
+      expense.recurrenceEndDate &&
+      expense.recurrenceEndDate < expense.expenseDate.toISOString().slice(0, 10)
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'recurrenceEndBeforeStart',
+        path: ['recurrenceEndDate'],
+      })
+    }
     const totalAmount = expense.paidBy.reduce(
       (sum, { amount }) => sum + Number(amount),
       0,
@@ -435,6 +473,13 @@ export const groupImportSchema = z
           recurrenceRule: z
             .enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
             .nullish(),
+          // exportVersion 6.
+          recurrenceInterval: z
+            .number()
+            .refine(isRecurrenceInterval)
+            .optional()
+            .default(1),
+          recurrenceEndDate: z.string().refine(isDateOnly).nullish(),
           notes: z.string().max(EXPENSE_NOTES_MAX).nullish(),
           // Tag names (exportVersion 5). Bad names are dropped, not fatal.
           tags: z

@@ -1,4 +1,5 @@
 'use client'
+import { useRecurrenceLabel } from '@/components/recurrence-label'
 import {
   Card,
   CardContent,
@@ -50,6 +51,7 @@ function RecurringSummary({
   currency: Currency
 }) {
   const locale = useLocale()
+  const recurrenceLabel = useRecurrenceLabel()
   const t = useTranslations('Stats.Recurring')
 
   return (
@@ -68,11 +70,13 @@ function RecurringSummary({
       <div className="flex flex-col gap-2">
         {stats.byPeriod.map((period) => (
           <div
-            key={period.period}
+            key={`${period.period}-${period.interval}`}
             className="flex items-center justify-between gap-2 text-sm"
           >
             <span className="text-muted-foreground">
-              {t(`period.${period.period}`, { count: period.count })}
+              {period.interval === 1
+                ? t(`period.${period.period}`, { count: period.count })
+                : `${period.count} × ${recurrenceLabel(period.period, period.interval)}`}
             </span>
             <span className="tabular-nums">
               {formatCurrency(currency, period.total, locale)}

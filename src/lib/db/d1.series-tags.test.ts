@@ -84,6 +84,7 @@ import {
   stopRecurringExpense,
   updateExpense,
 } from '@/lib/api'
+import { d1Repository } from '@/lib/db/d1'
 import type { ExpenseFormValues } from '@/lib/schemas'
 
 function migrationFiles() {
@@ -284,6 +285,115 @@ describe('recurring series on the Turso schema', () => {
       expenseForm({ ...split, title: 'Gym', expenseDate: nextWeek }),
     )
     expect(off.recurringSeriesId).toBe(created.id)
+  })
+})
+
+describe('repeat interval and end date on the Turso schema', () => {
+  beforeEach(() => migrate())
+  afterEach(() => sqlite.close())
+
+  const monthsAgo = (months: number) => {
+    const date = new Date()
+    date.setUTCMonth(date.getUTCMonth() - months, 15)
+    date.setUTCHours(0, 0, 0, 0)
+    return date
+  }
+  const iso = (date: Date) => date.toISOString().slice(0, 10)
+  const dates = async (groupId: string) =>
+    (await getGroupExpenses(groupId)).map((e) => iso(e.expenseDate)).sort()
+
+  it('repeats every N months', async () => {
+    const { groupId, split } = await seedGroup()
+    await createExpense(
+      expenseForm({
+        ...split,
+        expenseDate: monthsAgo(7),
+        recurrenceRule: 'MONTHLY',
+        recurrenceInterval: 3,
+      }),
+      groupId,
+    )
+    expect(await dates(groupId)).toEqual(
+      [monthsAgo(7), monthsAgo(4), monthsAgo(1)].map(iso),
+    )
+    const [series] = await getRecurringExpenseSeries(groupId)
+    expect(series.recurrenceInterval).toBe(3)
+    expect(series.finished).toBe(false)
+  })
+
+  it('stops at the end date, is never due again, and resumes when extended', async () => {
+    const { groupId, split } = await seedGroup()
+    const values = {
+      ...split,
+      expenseDate: monthsAgo(5),
+      recurrenceRule: 'MONTHLY' as const,
+      // The last day itself still counts.
+      recurrenceEndDate: iso(monthsAgo(4)),
+    }
+    await createExpense(expenseForm(values), groupId)
+    expect(await dates(groupId)).toEqual([monthsAgo(5), monthsAgo(4)].map(iso))
+
+    const now = new Date().toISOString()
+    expect(await d1Repository.hasDueRecurring(groupId, now)).toBe(false)
+    expect(await d1Repository.listGroupIdsWithDueRecurring(now)).toEqual([])
+    expect(await d1Repository.listActiveRecurring(groupId)).toEqual([])
+
+    const [series] = await getRecurringExpenseSeries(groupId)
+    expect(series.finished).toBe(true)
+
+    await updateExpense(
+      groupId,
+      series.id,
+      expenseForm({
+        ...values,
+        expenseDate: monthsAgo(4),
+        recurrenceEndDate: iso(monthsAgo(2)),
+      }),
+    )
+    expect(await dates(groupId)).toEqual(
+      [monthsAgo(5), monthsAgo(4), monthsAgo(3), monthsAgo(2)].map(iso),
+    )
+  })
+
+  it('keeps the day-of-month anchor when only the interval changes', async () => {
+    const { groupId, split } = await seedGroup()
+    const year = new Date().getUTCFullYear() + 1
+    // A series on the 31st whose current occurrence sits on 28 February.
+    const created = await createExpense(
+      expenseForm({
+        ...split,
+        expenseDate: new Date(Date.UTC(year, 1, 28)),
+        recurrenceRule: 'MONTHLY',
+      }),
+      groupId,
+    )
+    sqlite.prepare('UPDATE recurring_expense_links SET anchor_day = 31').run()
+    const updated = await updateExpense(
+      groupId,
+      created.id,
+      expenseForm({
+        ...split,
+        expenseDate: new Date(Date.UTC(year, 1, 28)),
+        recurrenceRule: 'MONTHLY',
+        recurrenceInterval: 2,
+      }),
+    )
+    expect(updated.recurringExpenseLink?.anchorDay).toBe(31)
+    expect(updated.recurringExpenseLink?.nextExpenseDate.slice(5, 10)).toBe(
+      '04-30',
+    )
+
+    // An older client sends neither field: both stay as stored.
+    const again = await updateExpense(
+      groupId,
+      created.id,
+      expenseForm({
+        ...split,
+        expenseDate: new Date(Date.UTC(year, 1, 28)),
+        recurrenceRule: 'MONTHLY',
+      }),
+    )
+    expect(again.recurrenceInterval).toBe(2)
   })
 })
 

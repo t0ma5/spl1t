@@ -24,6 +24,7 @@ import {
 import {
   INACTIVITY_MONTHS,
   isInactive,
+  isPastRecurrenceEnd,
   isSoftDeleteExpired,
   MAX_RECURRING_GENERATIONS_PER_RUN,
   monthsAgo,
@@ -344,6 +345,20 @@ function buildExpenseFromForm(
   const ruleChanged =
     existing != null &&
     existing.recurrenceRule !== expenseFormValues.recurrenceRule
+  // Omitted by an older client: keep what is stored.
+  const recurrenceInterval = isCreateRecurrence
+    ? (expenseFormValues.recurrenceInterval ??
+      existing?.recurrenceInterval ??
+      1)
+    : 1
+  const recurrenceEndDate = !isCreateRecurrence
+    ? null
+    : expenseFormValues.recurrenceEndDate === undefined
+      ? (existing?.recurrenceEndDate ?? null)
+      : expenseFormValues.recurrenceEndDate
+  const intervalChanged =
+    existing != null &&
+    (existing.recurrenceInterval ?? 1) !== recurrenceInterval
 
   if (
     existing &&
@@ -356,10 +371,16 @@ function buildExpenseFromForm(
     existing &&
     activeLink &&
     expenseFormValues.recurrenceRule !== RecurrenceRule.NONE &&
-    (ruleChanged || dateChanged)
+    (ruleChanged || dateChanged || intervalChanged)
   ) {
     const rule = expenseFormValues.recurrenceRule as RecurrenceRule
-    const anchorDay = usesAnchorDay(rule) ? formDate.getUTCDate() : null
+    // A new interval alone keeps the anchor: a series on the 31st may
+    // currently sit on 28 February.
+    const anchorDay = !usesAnchorDay(rule)
+      ? null
+      : ruleChanged || dateChanged
+        ? formDate.getUTCDate()
+        : (activeLink.anchorDay ?? formDate.getUTCDate())
     recurringExpenseLink = {
       ...activeLink,
       anchorDay,
@@ -367,6 +388,7 @@ function buildExpenseFromForm(
         rule,
         formDate,
         anchorDay,
+        recurrenceInterval,
       ).toISOString(),
     }
   } else if (
@@ -379,6 +401,7 @@ function buildExpenseFromForm(
       expenseFormValues.expenseDate,
       groupId,
       expenseId,
+      recurrenceInterval,
     )
   }
 
@@ -429,6 +452,8 @@ function buildExpenseFromForm(
       }
     }),
     recurringExpenseLink,
+    recurrenceInterval,
+    recurrenceEndDate,
     // A series starts when an expense first recurs and keeps its id when
     // recurrence is turned off and on again (upstream #700).
     recurringSeriesId: isCreateRecurrence
@@ -537,6 +562,8 @@ export async function createGroupFromImport(importValues: GroupImportValues) {
       createdAt: expense.createdAt.toISOString(),
       notes: expense.notes ?? null,
       tags: expense.tags,
+      recurrenceInterval: expense.recurrenceInterval,
+      recurrenceEndDate: expense.recurrenceEndDate ?? null,
       recurrenceRule: (expense.recurrenceRule as RecurrenceRule | null) ?? null,
       paidFor: expense.paidFor.map(({ participantId, shares }) => {
         const mappedId = participantIdMap.get(participantId)
@@ -1220,6 +1247,20 @@ function isOpenRecurringFrame(expense: Expense) {
   )
 }
 
+/** Schedule of an open occurrence. `finished`: its end date allows no more. */
+function recurrenceSummary(expense: Expense) {
+  const { nextExpenseDate } = expense.recurringExpenseLink!
+  return {
+    recurrenceRule: expense.recurrenceRule as Exclude<RecurrenceRule, 'NONE'>,
+    recurrenceInterval: expense.recurrenceInterval ?? 1,
+    recurrenceEndDate: expense.recurrenceEndDate
+      ? toDate(expense.recurrenceEndDate)
+      : null,
+    nextExpenseDate: toDate(nextExpenseDate),
+    finished: isPastRecurrenceEnd(nextExpenseDate, expense.recurrenceEndDate),
+  }
+}
+
 function recurringPayerNames(participants: Participant[], expense: Expense) {
   return getExpensePaidBy(expense)
     .map((pb) => participantById(participants, pb.participantId)?.name ?? '?')
@@ -1247,13 +1288,14 @@ export async function getRecurringExpenseSeries(groupId: string) {
       amount: expense.amount,
       originalAmount: expense.originalAmount,
       originalCurrency: expense.originalCurrency,
-      recurrenceRule: expense.recurrenceRule as RecurrenceRule,
+      ...recurrenceSummary(expense),
       isReimbursement: expense.isReimbursement,
       paidByNames: recurringPayerNames(group.participants, expense),
-      nextExpenseDate: toDate(expense.recurringExpenseLink!.nextExpenseDate),
     }))
     .sort(
       (a, b) =>
+        // Finished series last.
+        Number(a.finished) - Number(b.finished) ||
         a.nextExpenseDate.getTime() - b.nextExpenseDate.getTime() ||
         a.title.localeCompare(b.title),
     )
@@ -1290,11 +1332,8 @@ export async function getRecurringExpenseSeriesDetail(
         id: currentExpense.id,
         title: currentExpense.title,
         amount: currentExpense.amount,
-        recurrenceRule: currentExpense.recurrenceRule as RecurrenceRule,
+        ...recurrenceSummary(currentExpense),
         paidByNames: recurringPayerNames(group.participants, currentExpense),
-        nextExpenseDate: toDate(
-          currentExpense.recurringExpenseLink!.nextExpenseDate,
-        ),
       }
     : null
   return { current, occurrences }
@@ -1325,6 +1364,8 @@ export async function stopRecurringExpense(
     const stopped: Expense = {
       ...existing,
       recurrenceRule: RecurrenceRule.NONE,
+      recurrenceInterval: 1,
+      recurrenceEndDate: null,
       recurringExpenseLink: null,
     }
     return {
@@ -1434,7 +1475,12 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
     (expense) =>
       expense.recurringExpenseLink &&
       expense.recurringExpenseLink.nextExpenseCreatedAt === null &&
-      toDate(expense.recurringExpenseLink.nextExpenseDate) <= utcDateFromLocal,
+      toDate(expense.recurringExpenseLink.nextExpenseDate) <=
+        utcDateFromLocal &&
+      !isPastRecurrenceEnd(
+        expense.recurringExpenseLink.nextExpenseDate,
+        expense.recurrenceEndDate,
+      ),
   )
 
   for (const seedExpense of dueLinks) {
@@ -1453,6 +1499,13 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
       const recurrenceRule = currentExpenseRecord.recurrenceRule
       if (recurrenceRule == null || recurrenceRule === RecurrenceRule.NONE)
         break
+      if (
+        isPastRecurrenceEnd(
+          newExpenseDate.toISOString(),
+          currentExpenseRecord.recurrenceEndDate,
+        )
+      )
+        break
       generations += 1
       const newExpenseId = randomId()
       const newRecurringExpenseLinkId = randomId()
@@ -1465,6 +1518,7 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
         recurrenceRule as RecurrenceRule,
         newExpenseDate,
         anchorDay,
+        currentExpenseRecord.recurrenceInterval ?? 1,
       )
 
       const createdAt = new Date().toISOString()
@@ -1488,6 +1542,8 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
         createdAt,
         notes: currentExpenseRecord.notes,
         recurrenceRule: currentExpenseRecord.recurrenceRule,
+        recurrenceInterval: currentExpenseRecord.recurrenceInterval ?? 1,
+        recurrenceEndDate: currentExpenseRecord.recurrenceEndDate ?? null,
         paidFor: currentExpenseRecord.paidFor.map((paidFor) => ({
           expenseId: newExpenseId,
           participantId: paidFor.participantId,
@@ -1535,6 +1591,7 @@ function createPayloadForNewRecurringExpenseLink(
   priorDateToNextRecurrence: Date,
   groupId: string,
   currentFrameExpenseId: string,
+  interval: number,
 ): RecurringExpenseLink {
   const anchorDay = usesAnchorDay(recurrenceRule)
     ? priorDateToNextRecurrence.getUTCDate()
@@ -1548,6 +1605,7 @@ function createPayloadForNewRecurringExpenseLink(
       recurrenceRule,
       priorDateToNextRecurrence,
       anchorDay,
+      interval,
     ).toISOString(),
     anchorDay,
   }
@@ -1566,7 +1624,8 @@ export async function getGroupForExport(groupId: string) {
 
   return {
     // 5: expense tags as a sorted list of names.
-    exportVersion: 5 as const,
+    // 6: recurrenceInterval and recurrenceEndDate.
+    exportVersion: 6 as const,
     id: group.id,
     name: group.name,
     information: group.information,
@@ -1608,6 +1667,8 @@ export async function getGroupForExport(groupId: string) {
         isReimbursement: expense.isReimbursement,
         splitMode: expense.splitMode,
         recurrenceRule: expense.recurrenceRule,
+        recurrenceInterval: expense.recurrenceInterval ?? 1,
+        recurrenceEndDate: expense.recurrenceEndDate ?? null,
         notes: expense.notes,
         tags: getExportTagNames(expense.tags),
         documents: (expense.documents ?? []).map((document) => ({

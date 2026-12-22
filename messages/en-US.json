@@ -510,8 +510,26 @@
       }
     }
   },
+  "Recurrence": {
+    "every": {
+      "DAILY": "Every {count, plural, one {day} other {# days}}",
+      "WEEKLY": "Every {count, plural, one {week} other {# weeks}}",
+      "MONTHLY": "Every {count, plural, one {month} other {# months}}",
+      "YEARLY": "Every {count, plural, one {year} other {# years}}"
+    },
+    "interval": {
+      "DAILY": "Repeat every (days)",
+      "WEEKLY": "Repeat every (weeks)",
+      "MONTHLY": "Repeat every (months)",
+      "YEARLY": "Repeat every (years)"
+    },
+    "endDate": "Last day",
+    "endDateDescription": "Leave empty to repeat until you stop it."
+  },
   "Recurring": {
     "title": "Recurring",
+    "nextUntil": "Next on {date}, until {end}",
+    "finished": "Finished, ran until {end}",
     "description": "Expenses that repeat automatically in this group.",
     "noRecurring": "There are no recurring expenses in this group.",
     "paidBy": "Paid by <strong>{paidBy}</strong>",
@@ -612,6 +630,8 @@
     "unexpectedError": "Could not check the PIN. Check your connection and try again."
   },
   "SchemaErrors": {
+    "recurrenceInterval": "Enter a whole number from 1 to 365.",
+    "recurrenceEndBeforeStart": "The last day cannot be before the expense date.",
     "invalidTagName": "Tag names have 1 to 50 characters, on one line.",
     "tooManyTags": "At most 10 tags per expense.",
     "min1": "Enter at least one character.",

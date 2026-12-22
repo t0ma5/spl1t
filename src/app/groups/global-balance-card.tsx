@@ -12,6 +12,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Currency } from '@/lib/currency'
 import { MAX_GROUPS_PER_QUERY } from '@/lib/group-query-limits'
+import { readActiveUser } from '@/lib/hooks'
 import { cn, formatCurrency, getCurrencyFromGroup } from '@/lib/utils'
 import { trpc } from '@/trpc/client'
 import { useLocale, useTranslations } from 'next-intl'
@@ -30,7 +31,7 @@ export function GlobalBalanceCard({ groups }: { groups: RecentGroups }) {
   useEffect(() => {
     setActiveUserGroups(
       groups.flatMap((group) => {
-        const participantId = localStorage.getItem(`${group.id}-activeUser`)
+        const participantId = readActiveUser(group.id)
         if (!participantId || participantId === 'None') return []
         return [{ groupId: group.id, participantId }]
       }),

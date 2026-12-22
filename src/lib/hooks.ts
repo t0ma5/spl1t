@@ -52,6 +52,16 @@ export function useBaseUrl() {
 }
 
 /**
+ * The stored active user: a participant id, 'None' for nobody, or null when
+ * nothing was chosen yet. The "Who are you?" dialog used to store nobody as
+ * 'none', which read as an unknown participant (upstream #733).
+ */
+export function readActiveUser(groupId: string): string | null {
+  const stored = localStorage.getItem(`${groupId}-activeUser`)
+  return stored === 'none' ? 'None' : stored
+}
+
+/**
  * @returns The active user, or `null` until it is fetched from local storage
  */
 export function useActiveUser(groupId?: string) {
@@ -59,7 +69,7 @@ export function useActiveUser(groupId?: string) {
 
   useEffect(() => {
     if (groupId) {
-      const activeUser = localStorage.getItem(`${groupId}-activeUser`)
+      const activeUser = readActiveUser(groupId)
       if (activeUser) setActiveUser(activeUser)
     }
   }, [groupId])

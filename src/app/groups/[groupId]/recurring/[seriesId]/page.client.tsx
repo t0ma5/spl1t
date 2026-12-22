@@ -2,6 +2,10 @@
 
 import { useCurrentGroup } from '@/app/groups/[groupId]/current-group-context'
 import { StopRecurringPopup } from '@/app/groups/[groupId]/recurring/stop-recurring-popup'
+import {
+  RecurrenceSchedule,
+  useRecurrenceLabel,
+} from '@/components/recurrence-label'
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -28,6 +32,7 @@ import { useRouter } from 'next/navigation'
 export function RecurringSeriesPageClient({ seriesId }: { seriesId: string }) {
   const t = useTranslations()
   const locale = useLocale()
+  const recurrenceLabel = useRecurrenceLabel()
   const router = useRouter()
   const { groupId, group } = useCurrentGroup()
   const activeUserId = useActiveUser(groupId)
@@ -86,8 +91,9 @@ export function RecurringSeriesPageClient({ seriesId }: { seriesId: string }) {
             <>
               {formatCurrency(currency, current.amount, locale)}
               {' · '}
-              {t(
-                `ExpenseForm.Expense.recurrenceRule.${current.recurrenceRule.toLowerCase()}`,
+              {recurrenceLabel(
+                current.recurrenceRule,
+                current.recurrenceInterval,
               )}
               {' · '}
               {t.rich('Recurring.paidBy', {
@@ -95,11 +101,7 @@ export function RecurringSeriesPageClient({ seriesId }: { seriesId: string }) {
                 paidBy: current.paidByNames,
               })}
               <br />
-              {t('Recurring.next', {
-                date: formatDateOnly(current.nextExpenseDate, locale, {
-                  dateStyle: 'medium',
-                }),
-              })}
+              <RecurrenceSchedule schedule={current} />
             </>
           ) : (
             t('Recurring.stopped')

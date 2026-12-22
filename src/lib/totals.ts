@@ -315,6 +315,8 @@ export type RecurrencePeriod = Exclude<RecurrenceRule, 'NONE'>
 
 export type RecurringPeriodStats = {
   period: RecurrencePeriod
+  /** Every N periods; 1 for a plain daily, weekly, monthly or yearly one. */
+  interval: number
   count: number
   total: number
 }
@@ -348,33 +350,38 @@ export function getRecurringSpending(
   expenses: {
     amount: number
     recurrenceRule: RecurrenceRule | null
+    /** Every N periods; missing means 1. */
+    recurrenceInterval?: number
     isReimbursement: boolean
   }[],
 ): RecurringSpending {
-  const byPeriod = RECURRENCE_PERIODS.map((period) => {
-    const matching = expenses.filter(
-      (expense) =>
-        !expense.isReimbursement && expense.recurrenceRule === period,
-    )
-    return {
-      period,
-      count: matching.length,
-      total: matching.reduce((sum, expense) => sum + expense.amount, 0),
+  // One row per period and interval, so a quarterly bill is not shown as a
+  // monthly one.
+  const byPeriod = RECURRENCE_PERIODS.flatMap((period) => {
+    const rows = new Map<number, RecurringPeriodStats>()
+    for (const expense of expenses) {
+      if (expense.isReimbursement || expense.recurrenceRule !== period) continue
+      const interval = expense.recurrenceInterval ?? 1
+      const row = rows.get(interval) ?? { period, interval, count: 0, total: 0 }
+      row.count += 1
+      row.total += expense.amount
+      rows.set(interval, row)
     }
+    return Array.from(rows.values()).sort((a, b) => a.interval - b.interval)
   })
 
   const estimate = (factor: 'perMonth' | 'perYear') =>
     Math.round(
       byPeriod.reduce(
-        (sum, { period, total }) =>
-          sum + total * PERIOD_FACTORS[period][factor],
+        (sum, { period, interval, total }) =>
+          sum + (total / interval) * PERIOD_FACTORS[period][factor],
         0,
       ),
     )
 
   return {
     count: byPeriod.reduce((sum, { count }) => sum + count, 0),
-    byPeriod: byPeriod.filter(({ count }) => count > 0),
+    byPeriod,
     estimatedMonthly: estimate('perMonth'),
     estimatedYearly: estimate('perYear'),
   }

@@ -100,6 +100,10 @@ export type Expense = {
   paidFor: ExpensePaidFor[]
   documents: ExpenseDocument[]
   recurringExpenseLink: RecurringExpenseLink | null
+  /** Repeat every N units of `recurrenceRule`. Missing means 1. */
+  recurrenceInterval?: number
+  /** Last day (YYYY-MM-DD) an occurrence may fall on; null repeats forever. */
+  recurrenceEndDate?: string | null
   /** First expense of the recurring series this one belongs to. */
   recurringSeriesId?: string | null
   /** Sorted by name when read. Missing on rows written before 0007. */

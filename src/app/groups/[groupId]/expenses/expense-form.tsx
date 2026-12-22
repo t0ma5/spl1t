@@ -45,16 +45,17 @@ import {
   convertToOriginalCurrency,
 } from '@/lib/currency-conversion'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
-import { useActiveUser, useCurrencyRate } from '@/lib/hooks'
+import { readActiveUser, useActiveUser, useCurrencyRate } from '@/lib/hooks'
 import { RecurrenceRule } from '@/lib/kv/types'
 import { normalizeNumberInput } from '@/lib/number-input'
 import { randomId } from '@/lib/randomId'
 import {
   EXPENSE_NOTES_MAX,
   ExpenseFormInput,
-  ExpenseFormValues,
-  SplittingOptions,
   expenseFormSchema,
+  ExpenseFormValues,
+  RECURRENCE_INTERVAL_MAX,
+  SplittingOptions,
 } from '@/lib/schemas'
 import { distributeAmount, distributeWeighted } from '@/lib/shares'
 import { EXPENSE_TAGS_MAX } from '@/lib/tags'
@@ -301,6 +302,10 @@ function expenseToFormValues(
       mode === 'duplicate'
         ? RecurrenceRule.NONE
         : (expense.recurrenceRule ?? RecurrenceRule.NONE),
+    recurrenceInterval:
+      mode === 'duplicate' ? 1 : (expense.recurrenceInterval ?? 1),
+    recurrenceEndDate:
+      mode === 'duplicate' ? '' : (expense.recurrenceEndDate ?? ''),
   }
 }
 
@@ -329,6 +334,7 @@ export function ExpenseForm({
 }) {
   const t = useTranslations('ExpenseForm')
   const tTags = useTranslations('Tags')
+  const tRecurrence = useTranslations('Recurrence')
   const { data: tagsData } = trpc.groups.tags.useQuery({ groupId: group.id })
   const locale = useLocale() as Locale
   const isCreate = expense === undefined
@@ -336,7 +342,7 @@ export function ExpenseForm({
 
   const getSelectedPayer = () => {
     if (isCreate && typeof window !== 'undefined') {
-      const activeUser = localStorage.getItem(`${group.id}-activeUser`)
+      const activeUser = readActiveUser(group.id)
       if (activeUser && activeUser !== 'None') {
         return activeUser
       }
@@ -404,6 +410,8 @@ export function ExpenseForm({
               notes: '',
               tags: [],
               recurrenceRule: RecurrenceRule.NONE,
+              recurrenceInterval: 1,
+              recurrenceEndDate: '',
             }
           : {
               title: searchParams.get('title') ?? '',
@@ -441,8 +449,11 @@ export function ExpenseForm({
               notes: '',
               tags: [],
               recurrenceRule: RecurrenceRule.NONE,
+              recurrenceInterval: 1,
+              recurrenceEndDate: '',
             },
   })
+  const recurrenceRule = form.watch('recurrenceRule')
   const [isCategoryLoading, setCategoryLoading] = useState(false)
   const categoryGuessRequest = useRef(0)
   const activeUserId = useActiveUser(group.id)
@@ -1294,6 +1305,12 @@ export function ExpenseForm({
                   <Select
                     onValueChange={(value) => {
                       form.setValue('recurrenceRule', value as RecurrenceRule)
+                      // These inputs hide with NONE; a bad value left behind
+                      // would block saving with no visible error.
+                      if (value === RecurrenceRule.NONE) {
+                        form.setValue('recurrenceInterval', 1)
+                        form.setValue('recurrenceEndDate', '')
+                      }
                     }}
                     defaultValue={getSelectedRecurrenceRule(field)}
                   >
@@ -1327,6 +1344,55 @@ export function ExpenseForm({
                 </FormItem>
               )}
             />
+            {recurrenceRule && recurrenceRule !== RecurrenceRule.NONE && (
+              <div className="order-6 col-span-2 grid grid-cols-2 items-start gap-4 md:col-span-1">
+                <FormField
+                  control={form.control}
+                  name="recurrenceInterval"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>
+                        {tRecurrence(`interval.${recurrenceRule}`)}
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          className="text-base"
+                          type="number"
+                          inputMode="numeric"
+                          min={1}
+                          max={RECURRENCE_INTERVAL_MAX}
+                          step={1}
+                          {...field}
+                          value={String(field.value ?? '')}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="recurrenceEndDate"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{tRecurrence('endDate')}</FormLabel>
+                      <FormControl>
+                        <Input
+                          className="date-base"
+                          type="date"
+                          {...field}
+                          value={field.value ?? ''}
+                        />
+                      </FormControl>
+                      <FormDescription>
+                        {tRecurrence('endDateDescription')}
+                      </FormDescription>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </div>
+            )}
             <FormField
               control={form.control}
               name="tags"

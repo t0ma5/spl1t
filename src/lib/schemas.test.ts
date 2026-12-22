@@ -37,6 +37,41 @@ function expenseForm(
   }
 }
 
+describe('repeat interval and end date (upstream #731)', () => {
+  const issue = (overrides: Record<string, unknown>) => {
+    const result = expenseFormSchema.safeParse(
+      expenseForm({ recurrenceRule: 'MONTHLY', ...overrides }),
+    )
+    return result.success ? null : result.error.issues[0]?.message
+  }
+
+  it('accepts whole intervals from 1 to 365', () => {
+    expect(issue({ recurrenceInterval: '6' })).toBeNull()
+    for (const recurrenceInterval of ['0', '', '1.5', '366', '-1']) {
+      expect(issue({ recurrenceInterval })).toBe('recurrenceInterval')
+    }
+  })
+
+  it('rejects an end before the expense date, only while it repeats', () => {
+    expect(issue({ recurrenceEndDate: '2026-01-01' })).toBeNull()
+    expect(issue({ recurrenceEndDate: '2025-12-31' })).toBe(
+      'recurrenceEndBeforeStart',
+    )
+    expect(
+      issue({ recurrenceRule: 'NONE', recurrenceEndDate: '2025-12-31' }),
+    ).toBeNull()
+    expect(issue({ recurrenceEndDate: '2026-02-30' })).toBe('invalidDate')
+  })
+
+  it('reads an emptied end date as no end, and parses twice the same', () => {
+    const once = expenseFormSchema.parse(
+      expenseForm({ recurrenceRule: 'MONTHLY', recurrenceEndDate: '' }),
+    )
+    expect(once.recurrenceEndDate).toBeNull()
+    expect(expenseFormSchema.parse(once).recurrenceEndDate).toBeNull()
+  })
+})
+
 describe('trimmed names and titles (upstream #704)', () => {
   it('rejects a whitespace-only group name and trims a padded one', () => {
     expect(

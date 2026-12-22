@@ -348,6 +348,24 @@ describe('getSpendingByParticipant', () => {
 })
 
 describe('getRecurringSpending', () => {
+  it('spreads a custom interval over its periods, in a row of its own', () => {
+    const stats = getRecurringSpending([
+      { amount: 1000, recurrenceRule: 'MONTHLY', isReimbursement: false },
+      {
+        amount: 6000,
+        recurrenceRule: 'MONTHLY',
+        recurrenceInterval: 6,
+        isReimbursement: false,
+      },
+    ])
+    expect(stats.byPeriod).toEqual([
+      { period: 'MONTHLY', interval: 1, count: 1, total: 1000 },
+      { period: 'MONTHLY', interval: 6, count: 1, total: 6000 },
+    ])
+    expect(stats.estimatedMonthly).toBe(2000)
+    expect(stats.estimatedYearly).toBe(24000)
+  })
+
   it('summarizes active recurring expenses per period', () => {
     const result = getRecurringSpending([
       { amount: 1000, recurrenceRule: 'MONTHLY', isReimbursement: false },
@@ -361,10 +379,10 @@ describe('getRecurringSpending', () => {
 
     expect(result.count).toBe(5)
     expect(result.byPeriod).toEqual([
-      { period: 'DAILY', count: 1, total: 100 },
-      { period: 'WEEKLY', count: 1, total: 700 },
-      { period: 'MONTHLY', count: 2, total: 1500 },
-      { period: 'YEARLY', count: 1, total: 12000 },
+      { period: 'DAILY', interval: 1, count: 1, total: 100 },
+      { period: 'WEEKLY', interval: 1, count: 1, total: 700 },
+      { period: 'MONTHLY', interval: 1, count: 2, total: 1500 },
+      { period: 'YEARLY', interval: 1, count: 1, total: 12000 },
     ])
     const expectedMonthly = Math.round(
       100 * (365.25 / 12) + 700 * (365.25 / 12 / 7) + 1500 + 12000 / 12,

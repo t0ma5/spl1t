@@ -11,7 +11,7 @@ import type {
   PinAttemptState,
   WriteResult,
 } from '@/lib/db/repository'
-import { getLastActivityAt } from '@/lib/group-lifecycle'
+import { getLastActivityAt, isPastRecurrenceEnd } from '@/lib/group-lifecycle'
 import {
   RecurrenceRule,
   type Activity,
@@ -234,11 +234,15 @@ export function createMemoryRepository(
               !expense.isReimbursement &&
               expense.recurrenceRule &&
               expense.recurrenceRule !== RecurrenceRule.NONE &&
-              expense.recurringExpenseLink?.nextExpenseCreatedAt === null,
+              expense.recurringExpenseLink?.nextExpenseCreatedAt === null &&
+              (!expense.recurrenceEndDate ||
+                expense.recurrenceEndDate >=
+                  new Date().toISOString().slice(0, 10)),
           )
           .map((expense) => ({
             amount: expense.amount,
             recurrenceRule: expense.recurrenceRule,
+            recurrenceInterval: expense.recurrenceInterval ?? 1,
             isReimbursement: expense.isReimbursement,
           })),
       )
@@ -271,7 +275,11 @@ export function createMemoryRepository(
           expense.recurringExpenseLink &&
           expense.recurringExpenseLink.nextExpenseCreatedAt === null &&
           new Date(expense.recurringExpenseLink.nextExpenseDate).getTime() <=
-            now,
+            now &&
+          !isPastRecurrenceEnd(
+            expense.recurringExpenseLink.nextExpenseDate,
+            expense.recurrenceEndDate,
+          ),
       )
     },
     async getBalances(groupId) {
@@ -389,7 +397,11 @@ export function createMemoryRepository(
                 expense.recurringExpenseLink?.nextExpenseCreatedAt === null &&
                 new Date(
                   expense.recurringExpenseLink.nextExpenseDate,
-                ).getTime() <= now,
+                ).getTime() <= now &&
+                !isPastRecurrenceEnd(
+                  expense.recurringExpenseLink.nextExpenseDate,
+                  expense.recurrenceEndDate,
+                ),
             ),
         )
         .map((group) => group.id)

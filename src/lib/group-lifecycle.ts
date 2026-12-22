@@ -69,28 +69,42 @@ export function usesAnchorDay(
 }
 
 /**
+ * Whether the next occurrence falls after the series' last day, so nothing
+ * more will be created. The link stays open: a later end date resumes it.
+ */
+export function isPastRecurrenceEnd(
+  nextDateIso: string,
+  endDate: string | null | undefined,
+): boolean {
+  return endDate != null && nextDateIso.slice(0, 10) > endDate
+}
+
+/**
  * Next occurrence of a recurrence.
  *
  * Monthly and yearly dates keep `anchorDay` (the day the series was created
  * on). A 31st clamps to the 28th in February, then returns to the 31st in
  * March. A yearly series on 29 February falls on the 28th in common years.
+ * `interval` repeats every N units: MONTHLY with 6 is half-yearly.
  */
 export function nextRecurringDate(
   recurrenceRule: RecurrenceRule,
   prior: Date,
   anchorDay?: number | null,
+  interval = 1,
 ): Date {
   const nextDate = new Date(prior)
   switch (recurrenceRule) {
     case RecurrenceRule.DAILY:
-      nextDate.setUTCDate(nextDate.getUTCDate() + 1)
+      nextDate.setUTCDate(nextDate.getUTCDate() + interval)
       break
     case RecurrenceRule.WEEKLY:
-      nextDate.setUTCDate(nextDate.getUTCDate() + 7)
+      nextDate.setUTCDate(nextDate.getUTCDate() + 7 * interval)
       break
     case RecurrenceRule.MONTHLY:
     case RecurrenceRule.YEARLY: {
-      const monthsAhead = recurrenceRule === RecurrenceRule.MONTHLY ? 1 : 12
+      const monthsAhead =
+        (recurrenceRule === RecurrenceRule.MONTHLY ? 1 : 12) * interval
       const anchor = anchorDay ?? nextDate.getUTCDate()
       const probe = new Date(
         Date.UTC(
