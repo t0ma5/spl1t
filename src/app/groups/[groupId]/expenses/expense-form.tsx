@@ -68,6 +68,7 @@ import {
   formatCurrency,
   getCurrencyFromGroup,
   getTodayForDateInput,
+  sharesAsFormValue,
 } from '@/lib/utils'
 import { trpc } from '@/trpc/client'
 import { AppRouterOutput } from '@/trpc/routers/_app'
@@ -287,9 +288,11 @@ function expenseToFormValues(
     })),
     paidFor: expense.paidFor.map(({ participantId, shares }) => ({
       participant: participantId,
-      shares: (expense.splitMode === 'BY_AMOUNT'
-        ? amountAsDecimal(shares, groupCurrency)
-        : (shares / 100).toString()) as any,
+      shares: sharesAsFormValue(
+        shares,
+        expense.splitMode,
+        groupCurrency,
+      ) as any,
     })),
     splitMode: expense.splitMode,
     saveDefaultSplittingOptions: false,

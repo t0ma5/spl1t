@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "dev:testdb": "node scripts/with-env.mjs .env.testdb.local next dev",
+    "dev:testdb": "node scripts/with-env.mjs --blank=BLOB_READ_WRITE_TOKEN,BLOB_STORE_ID,VERCEL_OIDC_TOKEN .env.testdb.local next dev",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint .",

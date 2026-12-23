@@ -131,6 +131,8 @@ npm run testdb -- delete
 
 Needs `TURSO_PLATFORM_TOKEN` (Turso dashboard → Settings → API tokens) and `TURSO_ORG` in `.env.local`. The copy holds real people's data: keep it private and delete it when done.
 
+Receipt photos and backups are switched off in the test database. The copy's expenses point at the live receipt photos, so `.env.testdb.local` sets the Blob keys (`BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`, `VERCEL_OIDC_TOKEN`) to empty and `npm run dev:testdb` blanks them again. Existing receipts show as missing, new ones cannot be attached, and deleting an expense or group in the copy leaves the live photos alone. Do not remove those empty lines: Next would then read the live keys from `.env.local`. If your `.env.testdb.local` was written before this change, run `npm run testdb -- create` once to rewrite it.
+
 ## Extra UX (this fork)
 
 Ideas below track community demand from [Spliit Cloud’s roadmap](https://github.com/antonio-ivanovski/spliit-cloud/blob/main/ROADMAP.md), upstream Spliit issues/PRs, and hardening patterns from [anon-spliit](https://github.com/sora-grayscale/anon-spliit) (reimplemented for this SQLite/Turso fork — not a code port of their E2EE/auth stack).

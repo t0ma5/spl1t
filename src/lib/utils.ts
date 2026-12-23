@@ -171,6 +171,24 @@ export function formatAmountAsDecimal(amount: number, currency: Currency) {
   return amountAsDecimal(amount, currency).toFixed(currency.decimal_digits)
 }
 
+/**
+ * A stored share as the expense form holds it: always text, as if typed.
+ * The form schema reads a string as typed text (an amount in major units, or
+ * shares and percentages it multiplies by 100) and a number as already
+ * converted. A number here would skip that step once the split mode changes.
+ *
+ * @param shares Stored value: minor units for BY_AMOUNT, hundredths otherwise
+ */
+export function sharesAsFormValue(
+  shares: number,
+  splitMode: string,
+  currency: Currency,
+): string {
+  return splitMode === 'BY_AMOUNT'
+    ? formatAmountAsDecimal(shares, currency)
+    : (shares / 100).toString()
+}
+
 export function formatFileSize(size: number, locale: string) {
   const formatNumber = (num: number) =>
     num.toLocaleString(locale, {

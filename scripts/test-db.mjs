@@ -11,6 +11,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseEnv } from 'node:util'
+import { testDbEnvFile } from './testdb-env.mjs'
 
 const TEST_DB = 'spli7-test'
 const ENV_FILE = join(process.cwd(), '.env.testdb.local')
@@ -80,27 +81,9 @@ async function writeEnv() {
     'POST',
     `/databases/${TEST_DB}/auth/tokens?expiration=never&authorization=full-access`,
   )
-  // Same secrets as local dev so PIN cookies and cron calls work.
-  const keep = [
-    'PIN_SECRET',
-    'CRON_SECRET',
-    'NEXT_PUBLIC_BASE_URL',
-    'BLOB_READ_WRITE_TOKEN',
-    'BLOB_STORE_ID',
-    'VERCEL_OIDC_TOKEN',
-    'NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS',
-  ]
-    .filter((key) => process.env[key])
-    .map((key) => `${key}=${process.env[key]}`)
   writeFileSync(
     ENV_FILE,
-    [
-      '# spli7-test (copy of live data). Written by scripts/test-db.mjs.',
-      `TURSO_DATABASE_URL=libsql://${db.Hostname}`,
-      `TURSO_AUTH_TOKEN=${jwt}`,
-      ...keep,
-      '',
-    ].join('\n'),
+    testDbEnvFile({ hostname: db.Hostname, jwt, env: process.env }),
   )
   console.log(`wrote ${ENV_FILE}`)
 }
