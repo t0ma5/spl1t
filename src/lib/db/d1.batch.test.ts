@@ -661,3 +661,105 @@ describe('deleteTag on D1', () => {
     ).toBe(1)
   })
 })
+
+describe('listStatsRows on D1', () => {
+  it('reads a page as JSON texts, with the header and the mark, in one batch', async () => {
+    // An earlier group, so this one's row numbers do not start at 1.
+    await seedGroup()
+    const group = await seedGroup()
+    const [p0, p1, p2] = group.participants
+    const first = makeExpense(group, {
+      title: 'Quote " and \u00e9',
+      tags: [{ name: 'Food' }],
+    })
+    const second = makeExpense(group, {
+      expenseDate: '2026-01-03T00:00:00.000Z',
+      amount: -1001,
+      splitMode: SplitMode.BY_SHARES,
+      isReimbursement: true,
+      paidBy: [
+        { expenseId: '', participantId: p2.id, amount: -1 },
+        { expenseId: '', participantId: p1.id, amount: -1000 },
+      ],
+      paidFor: [{ expenseId: '', participantId: p1.id, shares: 3 }],
+    })
+    await d1Repository.mutateExpenses(group.id, 0, {
+      insertExpenses: [first, second],
+    })
+    const [tag] = await d1Repository.listTags(group.id)
+    batches = []
+
+    const page = await d1Repository.listStatsRows(group.id, {
+      length: 1,
+      header: true,
+    })
+
+    expect(batches).toEqual([5])
+    expect(page?.mark).toBe('1:1')
+    expect(page?.header).toEqual({
+      participants: [
+        [0, p0.id, 'P0'],
+        [1, p1.id, 'P1'],
+        [2, p2.id, 'P2'],
+      ],
+      tags: [[0, tag.id, 'Food']],
+      recurring: [],
+    })
+    const sorted = (pairs: [number, number][]) =>
+      [...pairs].sort((a, b) => a[0] - b[0])
+    const [newest] = page!.expenses.map((text) => JSON.parse(text) as any[])
+    expect(page?.expenses).toHaveLength(1)
+    expect(newest.slice(0, 8)).toEqual([
+      second.id,
+      '2026-01-03T00:00:00.000Z',
+      second.createdAt,
+      'Dinner',
+      0,
+      -1001,
+      1,
+      1,
+    ])
+    expect(sorted(newest[8])).toEqual([
+      [1, -1000],
+      [2, -1],
+    ])
+    expect(newest.slice(9)).toEqual([[[1, 3]], []])
+
+    batches = []
+    const next = await d1Repository.listStatsRows(group.id, {
+      length: 5,
+      header: false,
+      after: {
+        expenseDate: newest[1],
+        createdAt: newest[2],
+        id: newest[0],
+      },
+    })
+    expect(batches).toEqual([2])
+    expect(next?.header).toBeUndefined()
+    const [oldest] = next!.expenses.map((text) => JSON.parse(text) as any[])
+    expect(next?.expenses).toHaveLength(1)
+    expect([oldest[0], oldest[3], oldest[7], oldest[10]]).toEqual([
+      first.id,
+      first.title,
+      0,
+      [0],
+    ])
+    expect(sorted(oldest[9])).toEqual([
+      [0, 1],
+      [1, 1],
+      [2, 1],
+    ])
+  })
+
+  it('is null for an unknown or deleted group', async () => {
+    const group = await seedGroup()
+    const options = { length: 10, header: true }
+    expect(await d1Repository.listStatsRows('nobody', options)).toBeNull()
+    await d1
+      .prepare('UPDATE groups SET deleted_at = ? WHERE id = ?')
+      .bind('2026-02-01T00:00:00.000Z', group.id)
+      .run()
+    expect(await d1Repository.listStatsRows(group.id, options)).toBeNull()
+  })
+})

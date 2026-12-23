@@ -5,6 +5,7 @@ import {
   StatBar,
   StatBarListSkeleton,
 } from '@/app/groups/[groupId]/stats/stat-bar'
+import { useGroupStats } from '@/app/groups/[groupId]/stats/use-group-stats'
 import { TagBadge } from '@/components/tag-badge'
 import {
   Card,
@@ -14,12 +15,12 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Currency } from '@/lib/currency'
+import { getStatsTagExpenses } from '@/lib/stats-views'
 import { getTagColor, TagSpending } from '@/lib/tags'
 import { formatCurrency } from '@/lib/utils'
-import { trpc } from '@/trpc/client'
 import { ChevronRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 /** Spending per tag, with a drill-down into the expenses (upstream #711). */
 export function TagBreakdown({
@@ -38,9 +39,16 @@ export function TagBreakdown({
   const t = useTranslations('Tags')
   const locale = useLocale()
   const [selected, setSelected] = useState<TagSpending | null>(null)
-  const { data, isLoading, error } = trpc.groups.stats.tagExpenses.useQuery(
-    { groupId, tagId: selected?.tagId ?? null, from, to },
-    { enabled: selected !== null },
+  const { data: stats, error: loadError } = useGroupStats(groupId)
+  // A failed refresh keeps the rows already loaded: only none is an error.
+  const error = loadError && !stats
+  const tagId = selected?.tagId
+  const expenses = useMemo(
+    () =>
+      stats && tagId !== undefined
+        ? getStatsTagExpenses(stats, { tagId, from, to })
+        : undefined,
+    [stats, tagId, from, to],
   )
   const name = (tag: TagSpending) =>
     tag.tagId === null ? t('untagged') : tag.name
@@ -101,8 +109,8 @@ export function TagBreakdown({
           title={selected ? name(selected) : ''}
           description={t('details')}
           emptyText={error ? t('loadError') : t('noSpending')}
-          expenses={error ? [] : data?.expenses}
-          isLoading={isLoading}
+          expenses={error ? [] : expenses}
+          isLoading={selected !== null && !expenses && !error}
         />
       )}
     </Card>

@@ -2,6 +2,25 @@ import type { ExpenseListItem, RecurrenceRule } from '@/lib/kv/types'
 import { ShareInput, getExpenseShares, getParticipantShare } from '@/lib/shares'
 
 /**
+ * What the stats read of an expense. The browser builds these from the rows
+ * of src/lib/stats-rows.ts, so nothing else of an expense may be used here.
+ */
+export type StatsExpense = Pick<
+  ExpenseListItem,
+  | 'id'
+  | 'title'
+  | 'amount'
+  | 'category'
+  | 'createdAt'
+  | 'expenseDate'
+  | 'isReimbursement'
+  | 'paidBy'
+  | 'paidFor'
+  | 'splitMode'
+  | 'tags'
+>
+
+/**
  * Filters expenses to those whose `expenseDate` falls within an inclusive
  * `[from, to]` range. Bounds are `YYYY-MM-DD` strings; either may be omitted.
  * Expense dates are stored as date-only values (UTC midnight), so the
@@ -21,7 +40,7 @@ export function filterExpensesByDateRange<T extends { expenseDate: Date }>(
   })
 }
 
-export function getTotalGroupSpending(expenses: ExpenseListItem[]): number {
+export function getTotalGroupSpending(expenses: StatsExpense[]): number {
   return expenses.reduce(
     (total, expense) =>
       expense.isReimbursement ? total : total + expense.amount,
@@ -31,7 +50,7 @@ export function getTotalGroupSpending(expenses: ExpenseListItem[]): number {
 
 export function getTotalActiveUserPaidFor(
   activeUserId: string | null,
-  expenses: ExpenseListItem[],
+  expenses: StatsExpense[],
 ): number {
   return expenses.reduce((total, expense) => {
     const userPaidBy = expense.paidBy.find(
@@ -84,7 +103,7 @@ export function calculateShare(
 
 export function getTotalActiveUserShare(
   activeUserId: string | null,
-  expenses: ExpenseListItem[],
+  expenses: StatsExpense[],
 ): number {
   return expenses.reduce(
     (sum, expense) => sum + calculateShare(activeUserId, expense),
@@ -105,7 +124,7 @@ export type CategorySpending = {
  * and the result is sorted from highest to lowest spend.
  */
 export function getSpendingByCategory(
-  expenses: ExpenseListItem[],
+  expenses: StatsExpense[],
 ): CategorySpending[] {
   const byCategory = new Map<number, CategorySpending>()
 
@@ -180,7 +199,7 @@ export type ParticipantSpending = {
  */
 export function getSpendingByParticipant(
   participants: { id: string; name: string }[],
-  expenses: ExpenseListItem[],
+  expenses: StatsExpense[],
 ): ParticipantSpending[] {
   const totals = new Map<
     string,
@@ -237,7 +256,7 @@ export type MonthlySpending = {
  * continuously. Sorted chronologically.
  */
 export function getSpendingOverTime(
-  expenses: ExpenseListItem[],
+  expenses: StatsExpense[],
 ): MonthlySpending[] {
   const totals = new Map<string, number>()
   for (const expense of expenses) {
@@ -280,9 +299,7 @@ export type SpendingSummary = {
 /**
  * Computes high-level summary metrics over the non-reimbursement expenses.
  */
-export function getSpendingSummary(
-  expenses: ExpenseListItem[],
-): SpendingSummary {
+export function getSpendingSummary(expenses: StatsExpense[]): SpendingSummary {
   const relevant = expenses.filter((expense) => !expense.isReimbursement)
   const expenseCount = relevant.length
   const totalSpending = relevant.reduce(

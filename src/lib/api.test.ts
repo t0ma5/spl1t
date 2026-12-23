@@ -7,7 +7,6 @@ import {
   createExpense,
   createGroup,
   deleteExpense,
-  getActiveRecurringExpenses,
   getActivities,
   getExpense,
   getGroup,
@@ -556,14 +555,11 @@ describe('api + memory repository', () => {
       },
       group.id,
     )
-    const recurring = await getActiveRecurringExpenses(group.id)
-    expect(recurring).toEqual([
-      expect.objectContaining({
-        amount: 500,
-        recurrenceRule: 'MONTHLY',
-        isReimbursement: false,
-      }),
-    ])
+    const stats = await getRepository().listStatsRows(group.id, {
+      length: 10,
+      header: true,
+    })
+    expect(stats?.header?.recurring).toEqual([[500, 'MONTHLY', 1]])
   })
 
   it('creates nothing from a due link whose rule is NONE', async () => {

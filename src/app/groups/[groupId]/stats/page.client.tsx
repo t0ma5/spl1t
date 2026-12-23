@@ -14,6 +14,7 @@ import { StatsRangeSelector } from '@/app/groups/[groupId]/stats/stats-range-sel
 import { SummaryStats } from '@/app/groups/[groupId]/stats/summary-stats'
 import { TagBreakdown } from '@/app/groups/[groupId]/stats/tag-breakdown'
 import { Totals } from '@/app/groups/[groupId]/stats/totals'
+import { useGroupStats } from '@/app/groups/[groupId]/stats/use-group-stats'
 import {
   Card,
   CardContent,
@@ -22,10 +23,10 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { useActiveUser } from '@/lib/hooks'
+import { getStatsOverview } from '@/lib/stats-views'
 import { getCurrencyFromGroup } from '@/lib/utils'
-import { trpc } from '@/trpc/client'
 import { useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 export function TotalsPageClient() {
   const t = useTranslations('Stats')
@@ -36,14 +37,13 @@ export function TotalsPageClient() {
 
   const [period, setPeriod] = useState<StatsPeriod>('all')
   const [customRange, setCustomRange] = useState<StatsRange>({})
-  const range = resolveStatsRange(period, customRange)
+  const { from, to } = resolveStatsRange(period, customRange)
 
-  const { data } = trpc.groups.stats.overview.useQuery({
-    groupId,
-    participantId,
-    from: range.from,
-    to: range.to,
-  })
+  const { data: stats } = useGroupStats(groupId)
+  const data = useMemo(
+    () => stats && getStatsOverview(stats, { participantId, from, to }),
+    [stats, participantId, from, to],
+  )
 
   const currency = group ? getCurrencyFromGroup(group) : undefined
 
@@ -74,8 +74,8 @@ export function TotalsPageClient() {
         groupId={groupId}
         months={data?.months}
         currency={currency}
-        from={range.from}
-        to={range.to}
+        from={from}
+        to={to}
       />
       <ParticipantSpendingStats
         participants={data?.participants}
@@ -85,8 +85,8 @@ export function TotalsPageClient() {
         groupId={groupId}
         categories={data?.categories}
         currency={currency}
-        from={range.from}
-        to={range.to}
+        from={from}
+        to={to}
       />
       {/* Only once the group uses tags: an "Untagged" bar alone says nothing. */}
       {data?.tags.some((tag) => tag.tagId !== null) && (
@@ -94,8 +94,8 @@ export function TotalsPageClient() {
           groupId={groupId}
           tags={data.tags}
           currency={currency}
-          from={range.from}
-          to={range.to}
+          from={from}
+          to={to}
         />
       )}
       <RecurringSpendingStats recurring={data?.recurring} currency={currency} />

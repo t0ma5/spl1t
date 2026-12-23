@@ -2,12 +2,14 @@
 
 import { CategoryIcon } from '@/app/groups/[groupId]/expenses/category-icon'
 import { formatChartCurrency } from '@/lib/chart-currency'
-import {
+import type {
+  MonthlyCategorySpending,
+  MonthlySpendingCategory,
   MonthlySpendingGrouping,
+  MonthlySpendingMonth,
   MonthlySpendingRange,
 } from '@/lib/monthly-spending'
 import { formatCurrency } from '@/lib/utils'
-import { AppRouterOutput } from '@/trpc/routers/_app'
 import {
   Banknote,
   Bus,
@@ -18,14 +20,11 @@ import {
   Utensils,
 } from 'lucide-react'
 
-export type MonthlyCategorySpending = NonNullable<
-  NonNullable<
-    AppRouterOutput['groups']['stats']['get']
-  >['monthlyCategorySpending']
->
-export type MonthlySpendingCategory =
-  MonthlyCategorySpending['categories'][number]
-export type MonthlySpendingMonth = MonthlyCategorySpending['months'][number]
+export type {
+  MonthlyCategorySpending,
+  MonthlySpendingCategory,
+  MonthlySpendingMonth,
+}
 export type MonthlySpendingChartType = 'bars' | 'columns'
 
 export function GraphCategoryIcon({

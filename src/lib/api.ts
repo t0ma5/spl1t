@@ -54,6 +54,7 @@ import {
   ExpenseFormValues,
   GroupFormValues,
 } from '@/lib/schemas'
+import { encodeStatsPage, STATS_PAGE_SIZE } from '@/lib/stats-rows'
 import { getExportTagNames } from '@/lib/tags'
 import {
   afterResponse,
@@ -1111,13 +1112,26 @@ export async function getGroupExpenseCount(groupId: string) {
 }
 
 /**
- * Current frames of active recurring expenses (the ones still generating
- * future copies). Used by stats so the subscription estimate is not multiplied
- * by every already-materialized occurrence.
+ * One page of the rows the browser computes the stats from, as the text the
+ * API answers with (src/lib/stats-rows.ts). A deleted group has none.
  */
-export async function getActiveRecurringExpenses(groupId: string) {
-  await materializeDueRecurringExpenses(groupId)
-  return getRepository().listActiveRecurring(groupId)
+export async function getGroupStatsRows(
+  groupId: string,
+  after?: ExpenseListCursor,
+) {
+  // Later pages belong to the read the first page began.
+  if (!after) await materializeDueRecurringExpenses(groupId)
+  const group = await readGroupMeta(groupId)
+  if (!group || group.deletedAt) return encodeStatsPage(null, STATS_PAGE_SIZE)
+  touchLastSeen(groupId, group.lastSeenAt)
+  return encodeStatsPage(
+    await getRepository().listStatsRows(groupId, {
+      after,
+      length: STATS_PAGE_SIZE,
+      header: !after,
+    }),
+    STATS_PAGE_SIZE,
+  )
 }
 
 function isOpenRecurringFrame(expense: Expense) {
@@ -1157,9 +1171,8 @@ export async function getRecurringExpenseSeries(groupId: string) {
   await materializeDueRecurringExpenses(groupId)
   const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt) return []
-  const expenses = await getRepository().listExpenses(groupId, {
-    documents: false,
-  })
+  // Only the open occurrences: a large group does not fit one request.
+  const expenses = await getRepository().listOpenRecurringExpenses(groupId)
   return expenses
     .filter(isOpenRecurringFrame)
     .map((expense) => ({
@@ -1194,13 +1207,7 @@ export async function getRecurringExpenseSeriesDetail(
   await materializeDueRecurringExpenses(groupId)
   const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt) return { current: null, occurrences: [] }
-  const expenses = await getRepository().listExpenses(groupId, {
-    documents: false,
-  })
-  const inSeries = expenses.filter(
-    (expense) =>
-      expense.recurringSeriesId === seriesId || expense.id === seriesId,
-  )
+  const inSeries = await getRepository().listSeriesExpenses(groupId, seriesId)
   const occurrences = inSeries.map((expense) => ({
     id: expense.id,
     title: expense.title,

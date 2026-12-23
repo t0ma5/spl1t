@@ -6,6 +6,7 @@ import { getD1, type SqlDatabase, type SqlStatement } from '@/lib/db/client'
 import { diffGroupChildren } from '@/lib/db/group-patch'
 import type {
   ActivityListOptions,
+  ExpenseListCursor,
   ExpenseListOptions,
   GroupExpenseMutation,
   GroupMeta,
@@ -31,6 +32,7 @@ import {
 } from '@/lib/kv/types'
 import { parsePaymentMethods } from '@/lib/payment-methods'
 import { randomId } from '@/lib/randomId'
+import { STATS_SPLIT_MODES } from '@/lib/stats-rows'
 import { normalizeTagName, TAG_FILTER_MAX, uniqueExpenseTags } from '@/lib/tags'
 
 type GroupRow = {
@@ -1124,6 +1126,82 @@ async function activeGroupRows<T>(
 const NOT_PAST_RECURRENCE_END_SQL = `(e.recurrence_end_date IS NULL
   OR substr(r.next_expense_date, 1, 10) <= e.recurrence_end_date)`
 
+// A participant or tag travels as its row number, counted from the group's
+// first one: short, and it says nothing about other groups.
+const STATS_PARTICIPANT_BASE_SQL =
+  '(SELECT MIN(rowid) FROM participants WHERE group_id = ?1)'
+const STATS_TAG_BASE_SQL = '(SELECT MIN(rowid) FROM tags WHERE group_id = ?1)'
+
+/**
+ * The stats rows of a page (see src/lib/stats-rows.ts), one JSON text per
+ * expense. SQLite writes the text, children included, so the Function reads
+ * one short column per expense instead of every cell of four tables.
+ */
+function statsRowsSelect(
+  db: SqlDatabase,
+  groupId: string,
+  options: { after?: ExpenseListCursor; length: number },
+): SqlStatement {
+  // A participant of another group (never written by the app) keeps its id.
+  const people = (table: string, column: string) =>
+    `json((SELECT json_group_array(json_array(
+        IFNULL(p.rowid - ${STATS_PARTICIPANT_BASE_SQL}, x.participant_id), x.${column}))
+      FROM ${table} x
+      LEFT JOIN participants p ON p.id = x.participant_id AND p.group_id = ?1
+      WHERE x.expense_id = e.id))`
+  const splitMode = STATS_SPLIT_MODES.map(
+    (mode, index) => `WHEN '${mode}' THEN ${index}`,
+  ).join(' ')
+  const binds: unknown[] = [groupId, options.length]
+  let keyset = ''
+  if (options.after) {
+    keyset = `AND (e.expense_date < ?3 OR (e.expense_date = ?3 AND e.created_at < ?4)
+      OR (e.expense_date = ?3 AND e.created_at = ?4 AND e.id < ?5))`
+    const { expenseDate, createdAt, id } = options.after
+    binds.push(expenseDate, createdAt, id)
+  }
+  return db
+    .prepare(
+      `SELECT json_array(
+         e.id, e.expense_date, e.created_at, e.title, e.category_id, e.amount,
+         e.is_reimbursement = 1,
+         CASE e.split_mode ${splitMode} ELSE e.split_mode END,
+         ${people('expense_paid_by', 'amount')},
+         ${people('expense_paid_for', 'shares')},
+         json((SELECT json_group_array(t.rowid - ${STATS_TAG_BASE_SQL})
+           FROM expense_tags et INNER JOIN tags t ON t.id = et.tag_id
+           WHERE et.expense_id = e.id))
+       ) AS j
+       FROM expenses e
+       WHERE e.group_id = ?1 ${keyset}
+       ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC
+       LIMIT ?2`,
+    )
+    .bind(...binds)
+}
+
+/**
+ * The current occurrence of every series that still creates copies. The
+ * stats estimate from these, so a subscription is not counted once per
+ * occurrence already created.
+ */
+function activeRecurringSelect(db: SqlDatabase, groupId: string): SqlStatement {
+  return db
+    .prepare(
+      `SELECT e.amount, e.recurrence_rule AS rule, e.recurrence_interval AS every
+       FROM expenses e
+       INNER JOIN recurring_expense_links r
+         ON r.current_frame_expense_id = e.id
+       WHERE e.group_id = ?
+         AND e.is_reimbursement = 0
+         AND r.next_expense_created_at IS NULL
+         AND e.recurrence_rule IS NOT NULL
+         AND e.recurrence_rule != ?
+         AND (e.recurrence_end_date IS NULL OR e.recurrence_end_date >= ?)`,
+    )
+    .bind(groupId, RecurrenceRule.NONE, new Date().toISOString().slice(0, 10))
+}
+
 export const d1Repository: GroupRepository = {
   async get(id) {
     return loadGroup(await getD1(), id)
@@ -1263,42 +1341,67 @@ export const d1Repository: GroupRepository = {
     return results.map((row) => row.participant_id)
   },
 
-  async listActiveRecurring(groupId) {
+  async listStatsRows(groupId, options) {
     const db = await getD1()
-    const results = await activeGroupRows<{
-      amount: number
-      recurrence_rule: string | null
-      recurrence_interval: number
-      is_reimbursement: number
-    }>(
-      db,
-      groupId,
+    // One batch, so the mark, the rows and the header are one state.
+    const stmts = [
       db
         .prepare(
-          `SELECT e.amount, e.recurrence_rule, e.recurrence_interval, e.is_reimbursement
-           FROM expenses e
-           INNER JOIN recurring_expense_links r
-             ON r.current_frame_expense_id = e.id
-           WHERE e.group_id = ?
-             AND e.is_reimbursement = 0
-             AND r.next_expense_created_at IS NULL
-             AND e.recurrence_rule IS NOT NULL
-             AND e.recurrence_rule != ?
-             AND (e.recurrence_end_date IS NULL OR e.recurrence_end_date >= ?)`,
+          `SELECT version, (SELECT COUNT(*) FROM tags WHERE group_id = ?1) AS tags
+           FROM groups WHERE id = ?1 AND deleted_at IS NULL`,
         )
-        .bind(
-          groupId,
-          RecurrenceRule.NONE,
-          new Date().toISOString().slice(0, 10),
-        ),
-    )
-    return results.map((row) => ({
-      amount: row.amount,
-      recurrenceRule:
-        (row.recurrence_rule as RecurrenceRule | null) ?? RecurrenceRule.NONE,
-      recurrenceInterval: row.recurrence_interval,
-      isReimbursement: row.is_reimbursement === 1,
-    }))
+        .bind(groupId),
+      statsRowsSelect(db, groupId, options),
+    ]
+    if (options.header) {
+      stmts.push(
+        db
+          .prepare(
+            `SELECT rowid - ${STATS_PARTICIPANT_BASE_SQL} AS ref, id, name
+             FROM participants WHERE group_id = ?1
+             ORDER BY sort_order ASC, name ASC`,
+          )
+          .bind(groupId),
+        db
+          .prepare(
+            `SELECT rowid - ${STATS_TAG_BASE_SQL} AS ref, id, name
+             FROM tags WHERE group_id = ?1`,
+          )
+          .bind(groupId),
+        activeRecurringSelect(db, groupId),
+      )
+    }
+    const [marks, rows, participants, tags, recurring] = (await batchRows(
+      db,
+      stmts,
+    )) as [
+      { version: number; tags: number }[],
+      { j: string }[],
+      { ref: number; id: string; name: string }[] | undefined,
+      { ref: number; id: string; name: string }[] | undefined,
+      { amount: number; rule: string; every: number }[] | undefined,
+    ]
+    const mark = marks[0]
+    if (!mark) return null
+    return {
+      mark: `${mark.version}:${mark.tags}`,
+      expenses: rows.map((row) => row.j),
+      header: options.header
+        ? {
+            participants: (participants ?? []).map((row) => [
+              row.ref,
+              row.id,
+              row.name,
+            ]),
+            tags: (tags ?? []).map((row) => [row.ref, row.id, row.name]),
+            recurring: (recurring ?? []).map((row) => [
+              row.amount,
+              row.rule,
+              row.every,
+            ]),
+          }
+        : undefined,
+    }
   },
 
   async listTags(groupId) {
@@ -1370,6 +1473,40 @@ export const d1Repository: GroupRepository = {
         .bind(groupId, nowIso),
     )
     return hydrateExpenses(db, rows)
+  },
+
+  async listOpenRecurringExpenses(groupId) {
+    const db = await getD1()
+    const rows = await activeGroupRows<ExpenseRow>(
+      db,
+      groupId,
+      db
+        .prepare(
+          `SELECT e.* FROM expenses e
+           INNER JOIN recurring_expense_links r
+             ON r.current_frame_expense_id = e.id
+           WHERE e.group_id = ? AND r.next_expense_created_at IS NULL
+           ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC`,
+        )
+        .bind(groupId),
+    )
+    return hydrateExpenses(db, rows, { documents: false })
+  },
+
+  async listSeriesExpenses(groupId, seriesId) {
+    const db = await getD1()
+    const rows = await activeGroupRows<ExpenseRow>(
+      db,
+      groupId,
+      db
+        .prepare(
+          `SELECT * FROM expenses
+           WHERE group_id = ? AND (recurring_series_id = ? OR id = ?)
+           ORDER BY expense_date DESC, created_at DESC, id DESC`,
+        )
+        .bind(groupId, seriesId, seriesId),
+    )
+    return hydrateExpenses(db, rows, { documents: false })
   },
 
   async getImportState(groupId, checkExpenseIds = []) {

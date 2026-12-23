@@ -11,6 +11,7 @@ jest.mock('../lib/db/client', () =>
   jest.requireActual('./api-test-helper').testD1Client(),
 )
 
+import { encodeExpenseCursor } from '@/lib/db/list-cursor'
 import { buildExpensesCsv, type CsvExportGroup } from '@/lib/export-csv'
 import { hashGroupPinLegacy, hashGroupPinSpli7 } from '@/lib/group-pin'
 import { API_MAX_BODY_BYTES } from '@/lib/import-chunks'
@@ -458,6 +459,23 @@ describe('API', () => {
       await measure('expenses.get', () =>
         query('groups.expenses.get', { groupId, expenseId }, options),
       )
+      await measure('stats.rows', () =>
+        query('groups.stats.rows', { groupId }, options),
+      )
+      await measure('stats.rows, a later page', () =>
+        query(
+          'groups.stats.rows',
+          {
+            groupId,
+            cursor: encodeExpenseCursor({
+              expenseDate: '2026-01-01T00:00:00.000Z',
+              createdAt: '2026-01-01T00:00:00.000Z',
+              id: expenseId,
+            }),
+          },
+          options,
+        ),
+      )
       await measure('expenses.update', () =>
         mutate(
           'groups.expenses.update',
@@ -482,6 +500,8 @@ describe('API', () => {
         'expenses.list': 4,
         'balances.list': 3,
         'expenses.get': 3,
+        'stats.rows': 3,
+        'stats.rows, a later page': 2,
         'expenses.update': 4,
         'expenses.delete': 4,
         verifyPin: 4,

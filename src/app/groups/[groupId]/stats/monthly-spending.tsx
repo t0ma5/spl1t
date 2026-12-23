@@ -29,11 +29,12 @@ import {
   MonthlySpendingGrouping,
   MonthlySpendingRange,
 } from '@/lib/monthly-spending'
+import { getStatsCharts } from '@/lib/stats-views'
 import { cn, getCurrencyFromGroup } from '@/lib/utils'
-import { trpc } from '@/trpc/client'
 import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState } from 'react'
 import { useCurrentGroup } from '../current-group-context'
+import { useGroupStats } from './use-group-stats'
 
 export function MonthlySpending() {
   const { groupId, group } = useCurrentGroup()
@@ -46,11 +47,11 @@ export function MonthlySpending() {
   const [chartType, setChartType] = useState<MonthlySpendingChartType>('bars')
   const [roundAmounts, setRoundAmounts] = useState(true)
 
-  const { data, isLoading } = trpc.groups.stats.get.useQuery({
-    groupId,
-    monthlySpendingGrouping: grouping,
-    monthlySpendingRange: range,
-  })
+  const { data: stats, isLoading } = useGroupStats(groupId)
+  const data = useMemo(
+    () => stats && getStatsCharts(stats, { grouping, range }),
+    [stats, grouping, range],
+  )
 
   const monthlyCategorySpending = data?.monthlyCategorySpending
   const balanceTimeline = data?.balanceTimeline

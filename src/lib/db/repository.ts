@@ -4,6 +4,7 @@ import type {
   ExpenseListCursor,
 } from '@/lib/db/list-cursor'
 import type { Activity, Expense, GroupDocument } from '@/lib/kv/types'
+import type { StatsRowsPage } from '@/lib/stats-rows'
 
 export type { ActivityListCursor, ExpenseListCursor }
 
@@ -96,15 +97,19 @@ export interface GroupRepository {
   expenseIdExists(expenseId: string): Promise<boolean>
   /** Distinct payer/share participant ids — no expense rows. */
   listExpenseParticipantIds(groupId: string): Promise<string[]>
-  /** Active recurring frames (next copy not yet created, not ended). */
-  listActiveRecurring(
+  /**
+   * One page of what the browser computes the stats from, newest first, in
+   * one read. Null for a missing or deleted group. See src/lib/stats-rows.ts.
+   */
+  listStatsRows(
     groupId: string,
-  ): Promise<
-    Pick<
-      Expense,
-      'amount' | 'recurrenceRule' | 'recurrenceInterval' | 'isReimbursement'
-    >[]
-  >
+    options: {
+      after?: ExpenseListCursor
+      length: number
+      /** Participants, tags and active recurring expenses: first page only. */
+      header: boolean
+    },
+  ): Promise<StatsRowsPage | null>
   /** The group's tags, by name. */
   listTags(groupId: string): Promise<{ id: string; name: string }[]>
   /**
@@ -134,6 +139,16 @@ export interface GroupRepository {
    * `[]` for a missing or deleted group.
    */
   listDueRecurringExpenses(groupId: string, nowIso: string): Promise<Expense[]>
+  /**
+   * The expenses whose recurring link is open (no next copy yet), without
+   * documents. The Recurring tab reads these, not every expense of the group.
+   */
+  listOpenRecurringExpenses(groupId: string): Promise<Expense[]>
+  /**
+   * The occurrences of one series, newest first, without documents: the
+   * expenses with that series id, and the one with that id.
+   */
+  listSeriesExpenses(groupId: string, seriesId: string): Promise<Expense[]>
   /**
    * An import still being written (see `PENDING_CREATE_DELETED_AT`), in one
    * read. `knownExpenseIds` are those of `checkExpenseIds` the group holds.

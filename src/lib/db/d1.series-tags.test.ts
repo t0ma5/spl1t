@@ -282,7 +282,11 @@ describe('repeat interval and end date on the D1 schema', () => {
     const now = new Date().toISOString()
     expect(await d1Repository.hasDueRecurring(groupId, now)).toBe(false)
     expect(await d1Repository.listGroupIdsWithDueRecurring(now)).toEqual([])
-    expect(await d1Repository.listActiveRecurring(groupId)).toEqual([])
+    const stats = await d1Repository.listStatsRows(groupId, {
+      length: 10,
+      header: true,
+    })
+    expect(stats?.header?.recurring).toEqual([])
 
     const [series] = await getRecurringExpenseSeries(groupId)
     expect(series.finished).toBe(true)

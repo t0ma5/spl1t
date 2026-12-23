@@ -4,6 +4,7 @@ import {
   StatBar,
   StatBarListSkeleton,
 } from '@/app/groups/[groupId]/stats/stat-bar'
+import { useGroupStats } from '@/app/groups/[groupId]/stats/use-group-stats'
 import {
   Card,
   CardContent,
@@ -12,12 +13,12 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Currency } from '@/lib/currency'
+import { getStatsMonthExpenses } from '@/lib/stats-views'
 import { MonthlySpending } from '@/lib/totals'
 import { formatCurrency } from '@/lib/utils'
-import { trpc } from '@/trpc/client'
 import { ChevronRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 type Props = {
   groupId: string
@@ -86,14 +87,13 @@ function MonthlyBars({
   const formatMonth = (month: string) =>
     monthFormat.format(new Date(`${month}-01T00:00:00Z`))
 
-  const { data, isLoading } = trpc.groups.stats.monthExpenses.useQuery(
-    {
-      groupId,
-      month: selected ?? '',
-      from,
-      to,
-    },
-    { enabled: selected !== null },
+  const { data: stats } = useGroupStats(groupId)
+  const expenses = useMemo(
+    () =>
+      stats && selected !== null
+        ? getStatsMonthExpenses(stats, { month: selected, from, to })
+        : undefined,
+    [stats, selected, from, to],
   )
 
   return (
@@ -137,8 +137,8 @@ function MonthlyBars({
         }
         description={t('detailsDescription')}
         emptyText={t('detailsEmpty')}
-        expenses={data?.expenses}
-        isLoading={isLoading}
+        expenses={expenses}
+        isLoading={selected !== null && !expenses}
       />
     </>
   )

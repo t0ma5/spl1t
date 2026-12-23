@@ -17,6 +17,7 @@ import {
   PENDING_CREATE_DELETED_AT,
 } from '@/lib/group-lifecycle'
 import {
+  getExpensePaidBy,
   RecurrenceRule,
   type Activity,
   type Expense,
@@ -24,6 +25,7 @@ import {
 } from '@/lib/kv/types'
 import { nextPinAttemptState } from '@/lib/pin-attempt'
 import { randomId } from '@/lib/randomId'
+import { STATS_SPLIT_MODES, type StatsWireExpense } from '@/lib/stats-rows'
 import { normalizeTagName, uniqueExpenseTags } from '@/lib/tags'
 
 function clone<T>(value: T): T {
@@ -228,28 +230,74 @@ export function createMemoryRepository(
       }
       return Array.from(ids)
     },
-    async listActiveRecurring(groupId) {
+    async listStatsRows(groupId, options) {
       const group = groups.get(groupId)
-      if (!group || group.deletedAt) return []
-      return clone(
-        group.expenses
-          .filter(
-            (expense) =>
-              !expense.isReimbursement &&
-              expense.recurrenceRule &&
-              expense.recurrenceRule !== RecurrenceRule.NONE &&
-              expense.recurringExpenseLink?.nextExpenseCreatedAt === null &&
-              (!expense.recurrenceEndDate ||
-                expense.recurrenceEndDate >=
-                  new Date().toISOString().slice(0, 10)),
-          )
-          .map((expense) => ({
-            amount: expense.amount,
-            recurrenceRule: expense.recurrenceRule,
-            recurrenceInterval: expense.recurrenceInterval ?? 1,
-            isReimbursement: expense.isReimbursement,
-          })),
-      )
+      if (!group || group.deletedAt) return null
+      const tags = tagsByGroup.get(groupId) ?? []
+      const today = new Date().toISOString().slice(0, 10)
+      // A participant's or tag's place in its list stands in for the row
+      // number the SQL repository uses as `ref`.
+      const participantRef = (id: string) => {
+        const index = group.participants.findIndex((p) => p.id === id)
+        return index < 0 ? id : index
+      }
+      const expenses = applyExpenseOptions(group.expenses, {
+        after: options.after,
+        length: options.length,
+      })
+      return {
+        mark: `${group.version ?? 0}:${tags.length}`,
+        expenses: expenses.map((expense) =>
+          JSON.stringify([
+            expense.id,
+            expense.expenseDate,
+            expense.createdAt,
+            expense.title,
+            expense.categoryId,
+            expense.amount,
+            expense.isReimbursement ? 1 : 0,
+            STATS_SPLIT_MODES.indexOf(expense.splitMode),
+            getExpensePaidBy(expense).map((paidBy) => [
+              participantRef(paidBy.participantId),
+              paidBy.amount,
+            ]),
+            expense.paidFor.map((paidFor) => [
+              participantRef(paidFor.participantId),
+              paidFor.shares,
+            ]),
+            (expense.tags ?? []).flatMap((tag) => {
+              const index = tags.findIndex((item) => item.id === tag.id)
+              return index < 0 ? [] : [index]
+            }),
+          ] satisfies StatsWireExpense),
+        ),
+        header: options.header
+          ? {
+              participants: group.participants.map((p, index) => [
+                index,
+                p.id,
+                p.name,
+              ]),
+              tags: tags.map((tag, index) => [index, tag.id, tag.name]),
+              recurring: group.expenses
+                .filter(
+                  (expense) =>
+                    !expense.isReimbursement &&
+                    expense.recurrenceRule &&
+                    expense.recurrenceRule !== RecurrenceRule.NONE &&
+                    expense.recurringExpenseLink?.nextExpenseCreatedAt ===
+                      null &&
+                    (!expense.recurrenceEndDate ||
+                      expense.recurrenceEndDate >= today),
+                )
+                .map((expense) => [
+                  expense.amount,
+                  expense.recurrenceRule as string,
+                  expense.recurrenceInterval ?? 1,
+                ]),
+            }
+          : undefined,
+      }
     },
     async listTags(groupId) {
       const group = groups.get(groupId)
@@ -302,6 +350,28 @@ export function createMemoryRepository(
               expense.recurrenceEndDate,
             ),
         ),
+      )
+    },
+    async listOpenRecurringExpenses(groupId) {
+      const group = groups.get(groupId)
+      if (!group || group.deletedAt) return []
+      return applyExpenseOptions(
+        group.expenses.filter(
+          (expense) =>
+            expense.recurringExpenseLink?.nextExpenseCreatedAt === null,
+        ),
+        { documents: false },
+      )
+    },
+    async listSeriesExpenses(groupId, seriesId) {
+      const group = groups.get(groupId)
+      if (!group || group.deletedAt) return []
+      return applyExpenseOptions(
+        group.expenses.filter(
+          (expense) =>
+            expense.recurringSeriesId === seriesId || expense.id === seriesId,
+        ),
+        { documents: false },
       )
     },
     async getImportState(groupId, checkExpenseIds = []) {

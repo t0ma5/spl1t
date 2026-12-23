@@ -5,6 +5,7 @@ import {
   StatBar,
   StatBarListSkeleton,
 } from '@/app/groups/[groupId]/stats/stat-bar'
+import { useGroupStats } from '@/app/groups/[groupId]/stats/use-group-stats'
 import {
   Card,
   CardContent,
@@ -13,12 +14,12 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Currency } from '@/lib/currency'
+import { getStatsCategoryExpenses } from '@/lib/stats-views'
 import { CategorySpending } from '@/lib/totals'
 import { formatCurrency } from '@/lib/utils'
-import { trpc } from '@/trpc/client'
 import { ChevronRight } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 
 type Props = {
   groupId: string
@@ -82,14 +83,14 @@ function CategoryBars({
   const total = categories.reduce((sum, category) => sum + category.total, 0)
   const max = Math.max(...categories.map((category) => category.total))
 
-  const { data, isLoading } = trpc.groups.stats.categoryExpenses.useQuery(
-    {
-      groupId,
-      categoryId: selected?.categoryId ?? 0,
-      from,
-      to,
-    },
-    { enabled: selected !== null },
+  const { data: stats } = useGroupStats(groupId)
+  const categoryId = selected?.categoryId
+  const expenses = useMemo(
+    () =>
+      stats && categoryId !== undefined
+        ? getStatsCategoryExpenses(stats, { categoryId, from, to })
+        : undefined,
+    [stats, categoryId, from, to],
   )
 
   return (
@@ -161,8 +162,8 @@ function CategoryBars({
         }
         description={tByCategory('detailsDescription')}
         emptyText={tByCategory('detailsEmpty')}
-        expenses={data?.expenses}
-        isLoading={isLoading}
+        expenses={expenses}
+        isLoading={selected !== null && !expenses}
       />
     </>
   )

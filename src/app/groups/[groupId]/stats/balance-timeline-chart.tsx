@@ -7,16 +7,13 @@ import {
   getPaymentEventLabel,
 } from '@/app/groups/[groupId]/stats/balance-timeline/labels'
 import { Button } from '@/components/ui/button'
+import type { BalanceTimeline } from '@/lib/balance-timeline'
 import { formatChartCurrency } from '@/lib/chart-currency'
 import { Category } from '@/lib/kv/types'
 import { cn, formatCurrency } from '@/lib/utils'
-import { AppRouterOutput } from '@/trpc/routers/_app'
 import { Banknote } from 'lucide-react'
 import { useState, type PointerEvent } from 'react'
 
-type BalanceTimeline = NonNullable<
-  AppRouterOutput['groups']['stats']['get']['balanceTimeline']
->
 type BalanceTimelineParticipant = BalanceTimeline['participants'][number]
 type BalanceTimelinePoint = BalanceTimeline['points'][number]
 type BalanceTimelineEvent = BalanceTimelinePoint['events'][number]
