@@ -1,6 +1,12 @@
 name = "spl1t"
 pages_build_output_dir = "dist"
 compatibility_date = "2026-12-01"
+# nodejs_als only: the API keeps each request's cookie, client address and
+# waitUntil in AsyncLocalStorage (src/server/request-context.ts). The full
+# nodejs_compat is left off on purpose: nothing in the Function bundle uses
+# another Node API, and without it a Node-only package fails the build
+# instead of quietly growing the bundle with polyfills.
+compatibility_flags = ["nodejs_als"]
 
 [[d1_databases]]
 binding = "DB"

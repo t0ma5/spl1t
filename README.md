@@ -1,4 +1,4 @@
-> **spl1t** is the Cloudflare version of spli7, port in progress. The database already runs on **Cloudflare D1** (step 1 of [PORT.md](PORT.md)); hosting, receipts and cron below still describe spli7 on Vercel.
+> **spl1t** is the Cloudflare version of spli7, port in progress. The database runs on **Cloudflare D1** and the whole API runs as **Cloudflare Pages Functions** (steps 1 and 2 of [PORT.md](PORT.md)); Next.js is now the UI only. Receipt photos, the daily jobs and the automatic backup are switched off here until step 5; what the text below says about them, and about hosting, still describes spli7 on Vercel.
 
 [<img alt="spli7" height="60" src="./public/logo/128x128.png" />](https://spli7.vercel.app)
 
@@ -31,7 +31,7 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - [x] 🔴 Math expressions in the amount field
 - [x] 🔴 Even-split cent remainder (no missing cents)
 - [x] 🔴 Group default split mode
-- [x] 🔴 Optional group PIN (server-enforced HTTP-only cookie; PBKDF2; rate limited)
+- [x] 🔴 Optional group PIN (server-enforced HTTP-only cookie; hash keyed with a server secret; rate limited)
 - [x] 🔴 Share group via QR code
 - [x] 🔴 Soft-delete / restore groups (30-day grace) + **24-month inactivity expiry**
 - [x] 🔴 Security headers, CSV formula escape, Zod input caps, expense date bounds
@@ -58,11 +58,15 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - [x] 🔴 **Daily automatic backups** of the whole database to private Blob storage (30 days + 12 monthly copies)
 - [x] 🔴 **Add expenses offline**: saved on the device and sent automatically when you are back online, without duplicates
 - [x] 🔴 **Local database**: `npm run dev` runs on a local D1 database, and a backup restores into it for safe UI and migration checks
+- [x] 🔴 **API as Cloudflare Pages Functions** on the API routes only, sized for Workers Free (10 ms CPU, 50 D1 queries per request)
+- [x] 🔴 **Imports in small requests**: the file is read in the browser and sent in chunks; the group appears when the last one arrived, and a lost request is sent again without duplicates
+- [x] 🔴 **CSV export built in the browser** from the JSON export, same file as before
 - [ ] ❌ Create expense by scanning a receipt (removed — see below)
 
 ## Stack
 
-- [Next.js](https://nextjs.org/) for the web application
+- [Next.js](https://nextjs.org/) for the UI (no data access of its own)
+- [Cloudflare Pages Functions](https://developers.cloudflare.com/pages/functions/) with [tRPC](https://trpc.io/) for the API
 - [TailwindCSS](https://tailwindcss.com/) for the styling
 - [shadcn/UI](https://ui.shadcn.com/) for the UI components
 - [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite) for persistence (SQL, atomic batches, optimistic concurrency)
@@ -72,26 +76,26 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 
 - Groups, participants, expenses, payers, shares, and activity live in **SQLite** tables on D1 (see `migrations/0001_init.sql`, `0002_keyset_indexes.sql`).
 - Concurrent edits use an integer `version` column and retry on conflict (not last-write-wins KV). D1 has no interactive transaction, so every guarded write is **one `batch`** (one transaction): the `UPDATE … WHERE version = ?` that claims the version, then `INSERT INTO version_conflict (stale) SELECT NULL WHERE changes() = 0`, then the rows, then the balance refresh. When the claim matched no row, that insert breaks the NOT NULL column of the always-empty `version_conflict` table (migration `0009`), D1 rolls the whole batch back and the app reloads and retries. Only that table's error counts as a conflict; any other failed constraint is reported as an error. A guarded write is never split over several batches.
-- Rows are written with multi-row inserts (at most 100 bound parameters per statement, D1's limit) and related reads share one batch, because Workers Free allows 50 D1 queries per request and a batch counts as one. A large import is inserted as a hidden group in several batches and published last.
+- Rows are written with multi-row inserts (at most 100 bound parameters per statement, D1's limit) and related reads share one batch, because Workers Free allows 50 D1 queries per request and a batch counts as one. A large group is inserted hidden, in several batches, and published last; an import does the same over several requests (see "API" below).
 - Expense lists and activity history page with **keyset cursors** (`expense_date`/`created_at`/`id`, not `OFFSET`). Adding or editing one expense writes only that row (plus an activity), not the whole group. Stats still read every expense but skip documents and recurring links.
 - **Balance ledger** (migration `0006`): each paid-for row stores its exact `owed` amount (the same largest-remainder split as `getBalances`), and `participant_balances` keeps per-participant `paid`/`owed` sums, rebuilt in the same batch as every expense write. The balances page and the cross-group balance on `/groups` read one row per participant instead of loading the whole expense history. Groups written before `0006` have `balances_ready = 0`: their first balance read sums in memory as before, then fills the ledger after the response (skipped if the group changed meanwhile). Backups leave the derived table out; `restore-db.mjs` resets `balances_ready` so restored groups refill.
-- Optional group PIN is hashed with PBKDF2, never returned to clients, and enforced on tRPC + export routes via an HTTP-only cookie (`PIN_SECRET`).
+- Optional group PIN is stored as a keyed hash (`hmac1$salt$mac`: HMAC-SHA-256 with the server's `PIN_SECRET` over the group id, a random salt and the PIN), never returned to clients, and enforced on tRPC + the export route via an HTTP-only cookie signed with the same secret. A PIN has at most 8 digits, so rounds of hashing cannot protect a leaked database; a key that is not in the database can. PBKDF2 hashes from a spli7 backup and older SHA-256 hashes still unlock, and are replaced with the keyed format after a correct PIN.
 - Groups track `lastActivityAt` on mutations and `lastSeenAt` on reads. After **24 months** without either, cleanup soft-deletes them; soft-deleted groups can be restored for **30 days**, then are hard-deleted.
-- Cron (Bearer `CRON_SECRET`): `GET/POST /api/cron/cleanup-groups`, `/api/cron/recurring`, `/api/cron/backup`. Vercel Cron runs cleanup + recurring daily. Legacy KV import (`/api/cron/migrate-kv`) returns 410.
+- Daily jobs (cleanup of expired groups and abandoned imports, recurring expenses, backup) have **no trigger here yet**: the `/api/cron/*` routes of spli7 are gone, and a small Worker will call the same functions in step 5 of [PORT.md](PORT.md). Overdue recurring expenses are still created when someone opens the group.
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
 - Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). `scripts/restore-db.mjs` fills it for rows of an older backup that lack it.
-- Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour per address, 200 per group and 700 in total in 30 days.
+- Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour per address, 200 per group and 700 in total in 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`); `x-forwarded-for` is ignored, because the client writes it.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.
 - Migration `0007` adds `expenses.recurring_series_id` (backfilled by following each copy's `next_expense_created_at` and title back to the first occurrence) and the `tags` / `expense_tags` tables. **Run it before deploying code that uses it**: expense writes name the new column.
-- Receipt photos are stored at `receipts/{groupId}/{docId}` in a private Vercel Blob store. Expenses store the app route `/api/groups/{groupId}/documents/{docId}`, which checks group access before streaming. Removing a photo, deleting its expense or purging the group deletes the blob; a JSON import copies receipts into the new group.
+- **Receipt photos are off in spl1t until step 5** (R2): no upload, no photo route, an import does not copy photos, and the photo rows of a restored spli7 backup are kept untouched. In spli7: receipt photos are stored at `receipts/{groupId}/{docId}` in a private Vercel Blob store. Expenses store the app route `/api/groups/{groupId}/documents/{docId}`, which checks group access before streaming. Removing a photo, deleting its expense or purging the group deletes the blob; a JSON import copies receipts into the new group.
 - Receipts share the Blob store with the backups, and going over Vercel Hobby's limits (1 GB, 2,000 uploads/copies/lists a month) blocks the whole store for 30 days. So a group can hold 100 MB of receipts, uploads stop when the store reaches 850 MB, and the monthly upload caps above apply. When a cap is reached the form says so and the expense saves without a photo; an import drops the photos that do not fit. The limits are constants in `src/lib/documents.ts`.
 
 ## Backups
 
-- **Daily, automatic:** Vercel Cron calls `/api/cron/backup` at 05:00 UTC. It gzips every table into the private Blob store as `backups/spli7-backup-<date>.json.gz` and keeps the last 30 days plus the first backup of each of the last 12 months.
+- **Daily, automatic (spli7 only; not in spl1t until step 5):** Vercel Cron calls `/api/cron/backup` at 05:00 UTC. It gzips every table into the private Blob store as `backups/spli7-backup-<date>.json.gz` and keeps the last 30 days plus the first backup of each of the last 12 months.
 - **List or fetch:** `node --env-file=.env.local scripts/download-backup.mjs` lists them; add `latest` or a date (`2026-10-24`) to download into `backups/` (gitignored).
-- **Manual dump:** `npm run db:backup` writes the **local** D1 database to `backups/spl1t-backup-<date>.json`; `npm run db:backup -- --remote` dumps the real one (needs `npx wrangler login`). `/api/cron/backup?download=1` (Bearer `CRON_SECRET`) returns the dump over HTTP. The format is spli7's (`spli7-backup-1`), so a spli7 backup restores here.
+- **Manual dump:** `npm run db:backup` writes the **local** D1 database to `backups/spl1t-backup-<date>.json`; `npm run db:backup -- --remote` dumps the real one (needs `npx wrangler login`). The format is spli7's (`spli7-backup-1`), so a spli7 backup restores here.
 - **Restore:** `npm run db:restore -- <file>` (`.json` or `.json.gz`) loads a dump into an **empty** database that already has the migrations; it refuses to run if the target has groups. It writes to the **local** database unless you add `--remote`.
 - D1 Time Travel on the Free plan only goes back 7 days, so the dated copies are the real safety net.
 
@@ -123,7 +127,7 @@ In **Settings → Participants**, open **Payment details** under a person and ad
 
 ## Local database
 
-`npm run dev` applies pending migrations to a local D1 database in `.wrangler/state` (gitignored) and starts the app on it. Nothing local ever reaches the real database: only commands with `--remote` do.
+`npm run dev` applies pending migrations to a local D1 database in `.wrangler/state` (gitignored) and starts the API and the UI on it. Nothing local ever reaches the real database: only commands with `--remote` do.
 
 ```bash
 npm run db:migrate:local                 # apply migrations/ to the local database
@@ -134,7 +138,26 @@ npm run db:migrate:remote                # apply migrations/ to the real databas
 
 To start again from nothing, delete `.wrangler/state` and run `npm run db:migrate:local`. A restored backup holds real people's data: keep it private and delete it when done.
 
-A restored copy's expenses point at the live receipt photos. Keep the Blob keys (`BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`, `VERCEL_OIDC_TOKEN`) out of `.env.local` while working on it, or deleting an expense or a group locally deletes the live photo.
+A restored copy's expenses point at spli7's live receipt photos. The API here has no document store, so it cannot delete them: it keeps the rows and logs a warning when an expense or a group with photos is deleted.
+
+## API
+
+The API is a set of Cloudflare Pages Functions, on the routes listed in `static/_routes.json` and nowhere else; there is no middleware and no catch-all route. The files in `functions/api/` only hand the request to `src/server/`.
+
+| Route | What it does |
+| --- | --- |
+| `/api/trpc/*` | Everything the UI reads and writes |
+| `/api/groups/{id}/export/json` | The JSON export; a group with a PIN needs the unlock cookie |
+| `/api/exchange-rates` | Proxy to Frankfurter, cached for an hour, so the browser calls no third party |
+| `/api/health`, `/api/health/liveness`, `/api/health/readiness` | Health checks (below) |
+
+- **One request, one context.** The cookie, the client address, the cookies to set and `waitUntil` travel with the request (AsyncLocalStorage, `src/server/request-context.ts`), never in a global: one isolate serves several requests at once. That is why `wrangler.toml` has the `nodejs_als` flag, and only that one.
+- **Settings** come from the Function's environment. `PIN_SECRET` (32 characters or more) is required: without it every route answers 500 and says why. Locally it is in `.dev.vars`, which `npm run dev` creates from `.dev.vars.example`; in production set it with `npx wrangler pages secret put PIN_SECRET`. Changing it locks every group that has a PIN.
+- **Answers** carry `cache-control: no-store` and `x-content-type-options: nosniff`, and never a stack trace. Request bodies over 256 kB are refused.
+- **Imports** are parsed in the browser and sent as `start`, `chunk`s and `finish`. Each chunk is checked like a whole file was, the group stays invisible until `finish`, a chunk sent twice is written once, and an import that stops half way is purged by the cleanup after an idle hour. A chunk is small enough to cost about 2 ms of the 10 ms CPU a request gets (`src/lib/import-chunks.ts`).
+- **Size**: `npm run build:api` bundles the Functions and prints what the bundle is made of (322 kB, 102 kB gzipped).
+
+Cloudflare counts every Function call against one daily limit shared by all projects of the account (100,000 on Free). Only the routes in `static/_routes.json` reach a Function; add new ones there. A made-up `/api/` path gets the static 404 and costs nothing. On the custom domain a firewall rule also blocks `/api/trpc` requests that do not come from the app's own pages.
 
 ## Extra UX (this fork)
 
@@ -256,7 +279,7 @@ What changed vs upstream:
 ## Run locally
 
 1. Clone the repository: `git clone https://github.com/t0ma5/spl1t.git`
-2. Copy `.env.example` to `.env.local` and set `PIN_SECRET` / `CRON_SECRET` if you need PIN or cron locally. The database needs no variable: it is the `DB` binding in `wrangler.toml`
+2. Copy `.env.example` to `.env.local` (settings of the UI). The API's settings are in `.dev.vars`; `npm run dev` creates it from `.dev.vars.example`. The database needs no variable: it is the `DB` binding in `wrangler.toml`
 3. Install:
 
 ```bash
@@ -264,18 +287,19 @@ npm install
 ```
 
 4. Set `NEXT_PUBLIC_BASE_URL` (locally `http://localhost:3000`)
-5. Run `npm run dev` (creates and migrates the local D1 database, then starts Next.js)
+5. Run `npm run dev` and open `http://localhost:3000`. It creates and migrates the local D1 database, then starts two servers: the API (`wrangler pages dev`, port 8788) and the UI (`next dev`, port 3000), which passes `/api/*` on to the API so the browser sees one origin
+6. Before committing: `npm run check` (types, lint, tests, and the API bundle)
 
 ## Deploy
 
-Not deployable yet: the app still needs a Next.js server until steps 2 to 4 of [PORT.md](PORT.md) are done. Until then `spl1t.pages.dev` redirects to spli7. Never deploy this repo to the Vercel project **spli7**; that is the live app.
+Not deployable yet: the API is ready for Pages, but the UI still needs a Next.js server until steps 3 and 4 of [PORT.md](PORT.md) are done. `dist` holds only `_routes.json` and `404.html` for now, so deploying it would replace the redirect with a site without pages. Until then `spl1t.pages.dev` redirects to spli7. Never deploy this repo to the Vercel project **spli7**; that is the live app.
 
 New migrations: `npm run db:migrate:local` first, then `npm run db:migrate:remote` **before** deploying code that needs them. Never rename or edit a migration file that was applied: D1 records them by file name.
 
 ## Health check
 
-- `GET /api/health/readiness` or `GET /api/health` — app ready, including a read-only D1 probe
-- `GET /api/health/liveness` — process alive only
+- `GET /api/health/readiness` or `GET /api/health` — API ready: a read-only D1 probe and the configuration (`PIN_SECRET`); 503 says which one fails
+- `GET /api/health/liveness` — the Function runs, nothing else is checked
 
 ## Credits & provenance
 

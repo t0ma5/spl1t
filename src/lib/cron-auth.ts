@@ -1,18 +1,14 @@
-function timingSafeEqualString(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  let mismatch = 0
-  for (let i = 0; i < a.length; i++) {
-    mismatch |= a.charCodeAt(i) ^ b.charCodeAt(i)
-  }
-  return mismatch === 0
-}
+import { constantTimeEqual } from '@/lib/group-pin'
 
-export function isCronAuthorized(req: Request): boolean {
-  const secret = process.env.CRON_SECRET
+/** `secret` is the Worker's CRON_SECRET; without one nothing is authorized. */
+export function isCronAuthorized(
+  req: Request,
+  secret: string | undefined,
+): boolean {
   if (!secret) return false
   const header = req.headers.get('authorization')
   if (!header || !header.startsWith('Bearer ')) return false
-  return timingSafeEqualString(header.slice('Bearer '.length), secret)
+  return constantTimeEqual(header.slice('Bearer '.length), secret)
 }
 
 export function unauthorized(): Response {

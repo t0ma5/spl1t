@@ -1,7 +1,7 @@
 import { deleteExpense } from '@/lib/api'
 import { assertGroupUnlocked } from '@/lib/group-access'
 import { baseProcedure } from '@/trpc/init'
-import { z } from 'zod'
+import * as z from 'zod'
 
 export const deleteGroupExpenseProcedure = baseProcedure
   .input(

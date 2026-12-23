@@ -1,89 +1,57 @@
-import {
-  createGroupFromImport,
-  createGroupFromSplitwiseCsv,
-  createGroupFromTricountCsv,
-} from '@/lib/api'
+import { EXPENSE_ID_EXISTS, isExpenseIdTaken } from '@/lib/api'
 import { assertRateLimit } from '@/lib/group-access'
-import { groupImportSchema } from '@/lib/schemas'
-import { looksLikeSplitwiseCsv } from '@/lib/splitwise-import'
-import { looksLikeTricountCsv } from '@/lib/tricount-detect'
-import { baseProcedure } from '@/trpc/init'
+import {
+  appendGroupImportChunk,
+  finishGroupImport,
+  ImportError,
+  startGroupImport,
+} from '@/lib/group-import'
+import {
+  importChunkSchema,
+  importFinishSchema,
+  importStartSchema,
+} from '@/lib/import-chunks'
+import { baseProcedure, createTRPCRouter } from '@/trpc/init'
 import { TRPCError } from '@trpc/server'
-import { z } from 'zod'
 
-// Imports write up to thousands of rows each.
+// An import writes up to thousands of rows. The limit is on the start: a
+// chunk is only accepted for an import that passed it.
 const IMPORT_LIMIT = { windowMs: 60 * 60 * 1000, maxRequests: 10 }
 
-export const importGroupProcedure = baseProcedure
-  .input(
-    z.object({
-      groupImportValues: groupImportSchema,
-    }),
-  )
-  .mutation(async ({ input: { groupImportValues } }) => {
-    await assertRateLimit('import-group', IMPORT_LIMIT)
-    try {
-      const group = await createGroupFromImport(groupImportValues)
-      return { groupId: group.id, groupName: group.name }
-    } catch (error) {
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message:
-          error instanceof Error ? error.message : 'Failed to import group',
-      })
+async function asImportError<T>(run: () => Promise<T>): Promise<T> {
+  try {
+    return await run()
+  } catch (error) {
+    if (error instanceof ImportError) {
+      throw new TRPCError({ code: error.code, message: error.message })
     }
+    if (isExpenseIdTaken(error)) {
+      throw new TRPCError({ code: 'BAD_REQUEST', message: EXPENSE_ID_EXISTS })
+    }
+    throw error
+  }
+}
+
+const startImportProcedure = baseProcedure
+  .input(importStartSchema)
+  .mutation(async ({ input }) => {
+    await assertRateLimit('import-group', IMPORT_LIMIT)
+    return asImportError(() => startGroupImport(input))
   })
 
-export const importTricountProcedure = baseProcedure
-  .input(
-    z.object({
-      csvText: z.string().min(1).max(1_000_000),
-      targetCurrencyCode: z.string().length(3).optional(),
-    }),
-  )
-  .mutation(async ({ input: { csvText, targetCurrencyCode } }) => {
-    await assertRateLimit('import-group', IMPORT_LIMIT)
-    try {
-      if (!looksLikeTricountCsv(csvText)) {
-        throw new Error('Invalid Tricount CSV format')
-      }
-      const group = await createGroupFromTricountCsv(
-        csvText,
-        targetCurrencyCode,
-      )
-      return { groupId: group.id, groupName: group.name }
-    } catch (error) {
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Failed to import Tricount group',
-      })
-    }
-  })
+const importChunkProcedure = baseProcedure
+  .input(importChunkSchema)
+  .mutation(({ input }) => asImportError(() => appendGroupImportChunk(input)))
 
-export const importSplitwiseProcedure = baseProcedure
-  .input(
-    z.object({
-      csvText: z.string().min(1).max(1_000_000),
-    }),
+const finishImportProcedure = baseProcedure
+  .input(importFinishSchema)
+  .mutation(({ input: { groupId, chunks } }) =>
+    asImportError(() => finishGroupImport(groupId, chunks)),
   )
-  .mutation(async ({ input: { csvText } }) => {
-    await assertRateLimit('import-group', IMPORT_LIMIT)
-    try {
-      if (!looksLikeSplitwiseCsv(csvText)) {
-        throw new Error('Invalid Splitwise CSV format')
-      }
-      const group = await createGroupFromSplitwiseCsv(csvText)
-      return { groupId: group.id, groupName: group.name }
-    } catch (error) {
-      throw new TRPCError({
-        code: 'BAD_REQUEST',
-        message:
-          error instanceof Error
-            ? error.message
-            : 'Failed to import Splitwise group',
-      })
-    }
-  })
+
+/** The browser parses the file and sends it as start, chunks, finish. */
+export const groupImportRouter = createTRPCRouter({
+  start: startImportProcedure,
+  chunk: importChunkProcedure,
+  finish: finishImportProcedure,
+})

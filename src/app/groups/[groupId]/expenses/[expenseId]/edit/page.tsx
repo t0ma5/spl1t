@@ -20,7 +20,7 @@ export default async function EditExpensePage({
     <EditExpenseForm
       groupId={groupId}
       expenseId={expenseId}
-      runtimeFeatureFlags={await getRuntimeFeatureFlags()}
+      runtimeFeatureFlags={getRuntimeFeatureFlags()}
     />
   )
 }

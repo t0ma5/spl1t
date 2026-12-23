@@ -8,18 +8,27 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/lib/hooks'
-import { groupImportSchema } from '@/lib/schemas'
-import { looksLikeSplitwiseCsv } from '@/lib/splitwise-import'
+import { parsedCsvGroupToImport, runGroupImport } from '@/lib/import-client'
+import { groupImportSchema, type GroupImportValues } from '@/lib/schemas'
+import {
+  looksLikeSplitwiseCsv,
+  parseSplitwiseCsv,
+} from '@/lib/splitwise-import'
 import { looksLikeTricountCsv } from '@/lib/tricount-detect'
+import { parseTricountCsv } from '@/lib/tricount-import'
 import { trpc } from '@/trpc/client'
 import { Loader2, Upload } from 'lucide-react'
 import { useTranslations } from 'next-intl'
 import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
+import type * as z from 'zod'
 
 type Props = {
   reload: () => void
 }
+
+// The same cap the API had for a CSV sent whole.
+const MAX_CSV_CHARACTERS = 1_000_000
 
 export function ImportGroupJsonButton({ reload }: Props) {
   const t = useTranslations('Groups.ImportJSON')
@@ -30,59 +39,55 @@ export function ImportGroupJsonButton({ reload }: Props) {
   const fileInputRef = useRef<HTMLInputElement>(null)
   const router = useRouter()
   const utils = trpc.useUtils()
-  const { mutateAsync: importJson } = trpc.groups.import.useMutation()
-  const { mutateAsync: importTricount } =
-    trpc.groups.importTricount.useMutation()
-  const { mutateAsync: importSplitwise } =
-    trpc.groups.importSplitwise.useMutation()
 
-  async function handleFile(file: File) {
-    setError(null)
-    setPending(true)
-    try {
-      const text = await file.text()
-
-      if (looksLikeTricountCsv(text)) {
-        const { groupId, groupName } = await importTricount({ csvText: text })
-        saveRecentGroup({ id: groupId, name: groupName })
-        await utils.groups.invalidate()
-        reload()
-        setOpen(false)
-        router.push(`/groups/${groupId}`)
-        return
+  /** Parse and check the file here; null when an error was shown. */
+  async function readImport(text: string): Promise<GroupImportValues | null> {
+    let validated: z.ZodSafeParseResult<GroupImportValues>
+    if (looksLikeTricountCsv(text) || looksLikeSplitwiseCsv(text)) {
+      if (text.length > MAX_CSV_CHARACTERS) {
+        setError(t('invalidSchema'))
+        return null
       }
-
-      if (looksLikeSplitwiseCsv(text)) {
-        const { groupId, groupName } = await importSplitwise({ csvText: text })
-        saveRecentGroup({ id: groupId, name: groupName })
-        await utils.groups.invalidate()
-        reload()
-        setOpen(false)
-        router.push(`/groups/${groupId}`)
-        return
-      }
-
+      // Both parsers throw an Error that names the row; shown below.
+      validated = parsedCsvGroupToImport(
+        looksLikeTricountCsv(text)
+          ? await parseTricountCsv(text)
+          : parseSplitwiseCsv(text),
+      )
+    } else {
       let parsed: unknown
       try {
         parsed = JSON.parse(text)
       } catch {
         setError(t('invalidJson'))
-        return
+        return null
       }
+      validated = groupImportSchema.safeParse(parsed)
+    }
+    if (!validated.success) {
+      const firstIssue = validated.error.issues[0]
+      setError(
+        firstIssue
+          ? `${t('invalidSchema')} (${firstIssue.path.join('.') || 'root'}: ${firstIssue.message})`
+          : t('invalidSchema'),
+      )
+      return null
+    }
+    return validated.data
+  }
 
-      const validated = groupImportSchema.safeParse(parsed)
-      if (!validated.success) {
-        const firstIssue = validated.error.issues[0]
-        setError(
-          firstIssue
-            ? `${t('invalidSchema')} (${firstIssue.path.join('.') || 'root'}: ${firstIssue.message})`
-            : t('invalidSchema'),
-        )
-        return
-      }
+  async function handleFile(file: File) {
+    setError(null)
+    setPending(true)
+    try {
+      const values = await readImport(await file.text())
+      if (!values) return
 
-      const { groupId, groupName } = await importJson({
-        groupImportValues: validated.data,
+      // Sent in small requests: start, chunks, finish.
+      const { groupId, groupName } = await runGroupImport(values, {
+        start: (input) => utils.client.groups.import.start.mutate(input),
+        chunk: (input) => utils.client.groups.import.chunk.mutate(input),
+        finish: (input) => utils.client.groups.import.finish.mutate(input),
       })
       saveRecentGroup({ id: groupId, name: groupName })
       await utils.groups.invalidate()
@@ -90,8 +95,8 @@ export function ImportGroupJsonButton({ reload }: Props) {
       setOpen(false)
       router.push(`/groups/${groupId}`)
     } catch (importError) {
-      // The import procedures answer BAD_REQUEST with a message naming the
-      // problem (row, currency, …); show it next to the generic text.
+      // The parsers and the API answer with a message naming the problem
+      // (row, currency, …); show it next to the generic text.
       const detail =
         importError instanceof Error ? importError.message.trim() : ''
       setError(detail ? `${t('error')} (${detail})` : t('error'))

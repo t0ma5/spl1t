@@ -1,16 +1,17 @@
 import { ParticipantsHaveExpensesError, updateGroup } from '@/lib/api'
-import { getRepository } from '@/lib/db'
 import {
   assertGroupUnlocked,
   beginPinAttempt,
   clearPinFailures,
   setUnlockCookie,
 } from '@/lib/group-access'
+import { readGroupMeta } from '@/lib/group-meta'
 import { pinMatchesHash } from '@/lib/group-pin'
 import { groupFormSchema } from '@/lib/schemas'
+import { pinSecret } from '@/server/request-context'
 import { baseProcedure } from '@/trpc/init'
 import { TRPCError } from '@trpc/server'
-import { z } from 'zod'
+import * as z from 'zod'
 
 export const updateGroupProcedure = baseProcedure
   .input(
@@ -26,7 +27,7 @@ export const updateGroupProcedure = baseProcedure
       groupFormValues.clearPin || groupFormValues.newPin,
     )
     if (changesPin) {
-      const meta = await getRepository().getMeta(groupId)
+      const meta = await readGroupMeta(groupId)
       if (meta?.pinHash) {
         if (!groupFormValues.currentPin) {
           throw new TRPCError({
@@ -39,6 +40,7 @@ export const updateGroupProcedure = baseProcedure
           groupFormValues.currentPin,
           groupId,
           meta.pinHash,
+          pinSecret(),
         )
         if (!matches) {
           throw new TRPCError({
@@ -60,7 +62,9 @@ export const updateGroupProcedure = baseProcedure
     }
     if (groupFormValues.newPin) {
       await clearPinFailures(groupId)
-      await setUnlockCookie(groupId)
+      // The cookie is bound to the hash just stored.
+      const pinHash = (await readGroupMeta(groupId))?.pinHash
+      if (pinHash) await setUnlockCookie(groupId, pinHash)
     } else if (groupFormValues.clearPin) {
       await clearPinFailures(groupId)
     }

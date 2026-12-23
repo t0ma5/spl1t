@@ -1,5 +1,3 @@
-import 'server-only'
-
 import {
   balancesFromRows,
   expenseOwedAmounts,
@@ -16,19 +14,15 @@ import {
   type GroupMeta,
 } from '@/lib/db/repository'
 import {
-  copyDocumentToGroup,
   deleteDocumentBlobs,
   deleteGroupDocuments,
-  documentPathname,
   documentsConfigured,
   isGroupDocumentUrl,
-  parseDocumentUrl,
-  readBlobSizes,
-  receiptSpaceLeft,
-  reserveReceiptWrite,
 } from '@/lib/documents'
+import { isGroupUnlocked } from '@/lib/group-access'
 import {
   INACTIVITY_MONTHS,
+  isImportRunning,
   isInactive,
   isPastRecurrenceEnd,
   isSoftDeleteExpired,
@@ -39,12 +33,9 @@ import {
   SOFT_DELETE_GRACE_DAYS,
   usesAnchorDay,
 } from '@/lib/group-lifecycle'
-import { hashGroupPin, isLegacyPinHash, pinMatchesHash } from '@/lib/group-pin'
-import {
-  getCategoryById,
-  resolveCategoryId,
-  SEEDED_CATEGORIES,
-} from '@/lib/kv/categories'
+import { forgetGroupMeta, peekGroupMeta, readGroupMeta } from '@/lib/group-meta'
+import { hashGroupPin, isCurrentPinHash, pinMatchesHash } from '@/lib/group-pin'
+import { getCategoryById, SEEDED_CATEGORIES } from '@/lib/kv/categories'
 import {
   ActivityType,
   Expense,
@@ -62,12 +53,13 @@ import {
   expenseDateIssue,
   ExpenseFormValues,
   GroupFormValues,
-  GroupImportValues,
 } from '@/lib/schemas'
-import { parseSplitwiseCsv } from '@/lib/splitwise-import'
 import { getExportTagNames } from '@/lib/tags'
-import { parseTricountCsv } from '@/lib/tricount-import'
-import { after } from 'next/server'
+import {
+  afterResponse,
+  memoInRequest,
+  pinSecret,
+} from '@/server/request-context'
 
 function toDate(value: string | Date): Date {
   return value instanceof Date ? value : new Date(value)
@@ -121,6 +113,7 @@ async function persistGroup(
   }
   const expected = group.version ?? 0
   const result = await getRepository().save(group, expected, previous)
+  forgetGroupMeta(group.id)
   if (result === 'conflict') {
     throw new ConflictError()
   }
@@ -186,22 +179,28 @@ async function withGroupWrite<T>(
   throw lastError instanceof Error ? lastError : new ConflictError()
 }
 
+type ExpenseWrite<T> = {
+  value: T
+  mutation: GroupExpenseMutation
+  /** Nothing to write: leave the group and its version alone. */
+  skip?: boolean
+}
+
 async function withExpenseWrite<T>(
   groupId: string,
-  fn: (
-    meta: GroupMeta,
-  ) =>
-    | { value: T; mutation: GroupExpenseMutation }
-    | Promise<{ value: T; mutation: GroupExpenseMutation }>,
+  fn: (meta: GroupMeta) => ExpenseWrite<T> | Promise<ExpenseWrite<T>>,
 ): Promise<T> {
   let lastError: unknown
   for (let attempt = 0; attempt < WRITE_RETRIES; attempt++) {
-    const meta = await getRepository().getMeta(groupId)
+    // The first try may use the meta the PIN check of this request loaded:
+    // if it is stale, the version claim fails and the retry reads it fresh.
+    const meta = await readGroupMeta(groupId)
     if (!meta || meta.deletedAt) {
       throw new Error(`Invalid group ID: ${groupId}`)
     }
     try {
-      const { value, mutation } = await fn(meta)
+      const { value, mutation, skip } = await fn(meta)
+      if (skip) return value
       const result = await getRepository().mutateExpenses(
         groupId,
         meta.version ?? 0,
@@ -210,6 +209,7 @@ async function withExpenseWrite<T>(
           lastActivityAt: mutation.lastActivityAt ?? new Date().toISOString(),
         },
       )
+      forgetGroupMeta(groupId)
       if (result === 'conflict') throw new ConflictError()
       return value
     } catch (error) {
@@ -220,28 +220,31 @@ async function withExpenseWrite<T>(
   throw lastError instanceof Error ? lastError : new ConflictError()
 }
 
-/**
- * Record a read without delaying the response. A bare un-awaited promise can
- * be dropped once a serverless response is sent; `after` keeps the function
- * alive for it. Outside a request (tests, scripts) it just runs.
- */
-function afterResponse(task: () => Promise<unknown>) {
-  const run = () =>
-    task().catch((error) => {
-      console.error('after-response task failed', error)
-    })
-  try {
-    after(run)
-  } catch {
-    void run()
-  }
-}
+/** A group counts as seen at most this often. */
+const LAST_SEEN_INTERVAL_MS = 60 * 60 * 1000
 
-function touchLastSeen(groupId: string) {
-  // Best effort: a missed bump only delays expiry bookkeeping.
-  afterResponse(() =>
-    getRepository().bumpLastSeen(groupId, new Date().toISOString()),
-  )
+/**
+ * Record a read, after the response. Pass `lastSeenAt` when the group row is
+ * at hand: a group seen within the hour needs no write at all, and a batch of
+ * reads on one group writes once.
+ */
+function touchLastSeen(groupId: string, lastSeenAt?: string | null) {
+  if (
+    lastSeenAt &&
+    Date.now() - new Date(lastSeenAt).getTime() < LAST_SEEN_INTERVAL_MS
+  ) {
+    return
+  }
+  void memoInRequest(`seen:${groupId}`, async () => {
+    // Best effort: a missed bump only delays expiry bookkeeping.
+    afterResponse(() =>
+      getRepository().bumpLastSeen(
+        groupId,
+        new Date().toISOString(),
+        LAST_SEEN_INTERVAL_MS,
+      ),
+    )
+  })
 }
 
 function makeActivity(
@@ -484,7 +487,7 @@ export async function createGroup(groupFormValues: GroupFormValues) {
     currencyCode: groupFormValues.currencyCode || null,
     pinHash:
       groupFormValues.newPin && groupFormValues.newPin.length > 0
-        ? await hashGroupPin(groupFormValues.newPin, id)
+        ? await hashGroupPin(groupFormValues.newPin, id, pinSecret())
         : null,
     defaultSplitMode: groupFormValues.defaultSplitMode ?? SplitMode.EVENLY,
     fixedExpenseDateGroups: groupFormValues.fixedExpenseDateGroups ?? false,
@@ -508,250 +511,7 @@ export async function createGroup(groupFormValues: GroupFormValues) {
   return mapGroup(group)
 }
 
-/** Create a new group from a Spliit JSON export (new IDs). */
-export async function createGroupFromImport(importValues: GroupImportValues) {
-  const groupId = randomId()
-  const participantIdMap = new Map<string, string>()
-  const expenseIdMap = new Map<string, string>()
-
-  const participants = importValues.participants.map((participant) => {
-    const newId = randomId()
-    participantIdMap.set(participant.id, newId)
-    return {
-      id: newId,
-      name: participant.name,
-      groupId,
-      paymentMethods: participant.paymentMethods ?? [],
-    }
-  })
-
-  const expenses: Expense[] = importValues.expenses.map((expense) => {
-    const expenseId = randomId()
-    if (expense.id) expenseIdMap.set(expense.id, expenseId)
-
-    const legacyPaidBy =
-      expense.paidBy && expense.paidBy.length > 0
-        ? expense.paidBy
-        : expense.paidById
-          ? [{ participantId: expense.paidById, amount: expense.amount }]
-          : []
-
-    const paidBy = legacyPaidBy.map(({ participantId, amount }) => {
-      const mappedId = participantIdMap.get(participantId)
-      if (!mappedId) {
-        throw new Error(`Invalid paidBy participantId: ${participantId}`)
-      }
-      return {
-        expenseId,
-        participantId: mappedId,
-        amount,
-      }
-    })
-    if (paidBy.length === 0) {
-      throw new Error('Expense is missing paidBy')
-    }
-
-    const categoryId = resolveCategoryId(expense.category)
-
-    return {
-      id: expenseId,
-      groupId,
-      expenseDate: toIsoDateOnly(expense.expenseDate),
-      title: expense.title,
-      categoryId,
-      amount: expense.amount,
-      originalAmount: expense.originalAmount ?? null,
-      originalCurrency: expense.originalCurrency ?? null,
-      conversionRate: expense.conversionRate ?? null,
-      paidBy,
-      isReimbursement: expense.isReimbursement,
-      splitMode: expense.splitMode as SplitMode,
-      createdAt: expense.createdAt.toISOString(),
-      notes: expense.notes ?? null,
-      tags: expense.tags,
-      recurrenceInterval: expense.recurrenceInterval,
-      recurrenceEndDate: expense.recurrenceEndDate ?? null,
-      recurrenceRule: (expense.recurrenceRule as RecurrenceRule | null) ?? null,
-      paidFor: expense.paidFor.map(({ participantId, shares }) => {
-        const mappedId = participantIdMap.get(participantId)
-        if (!mappedId) {
-          throw new Error(`Invalid paidFor participantId: ${participantId}`)
-        }
-        return {
-          expenseId,
-          participantId: mappedId,
-          shares,
-        }
-      }),
-      // Filled in below: receipts are copied into the new group.
-      documents: [],
-      recurringExpenseLink: null,
-    }
-  })
-
-  // Receipts from this app are copied into the new group's folder. Anything
-  // else (old S3 links from upstream exports) cannot be shown under the CSP
-  // and is dropped. Copies past the storage caps are dropped too: the
-  // expenses matter more than their photos.
-  const hasReceipts =
-    documentsConfigured() &&
-    importValues.expenses.some(({ documents }) =>
-      documents?.some(({ url }) => parseDocumentUrl(url)),
-    )
-  const blobSizes = hasReceipts
-    ? await readBlobSizes().catch(() => new Map<string, number>())
-    : new Map<string, number>()
-  let spaceLeft = receiptSpaceLeft(blobSizes, groupId)
-  let documentBudget = MAX_IMPORTED_DOCUMENTS
-  for (let index = 0; index < importValues.expenses.length; index++) {
-    for (const document of importValues.expenses[index].documents ?? []) {
-      if (documentBudget <= 0) break
-      const source = parseDocumentUrl(document.url)
-      const size =
-        source && blobSizes.get(documentPathname(source.groupId, source.docId))
-      if (size == null || size > spaceLeft) continue
-      if (!(await reserveReceiptWrite(groupId))) {
-        documentBudget = 0
-        break
-      }
-      const id = randomId()
-      const url = await copyDocumentToGroup(document.url, groupId, id)
-      if (!url) continue
-      documentBudget -= 1
-      spaceLeft -= size
-      expenses[index].documents.push({
-        id,
-        url,
-        width: document.width,
-        height: document.height,
-        expenseId: expenses[index].id,
-      })
-    }
-  }
-
-  const activities = (importValues.activities ?? []).map((activity) => {
-    const mappedParticipantId = activity.participantId
-      ? (participantIdMap.get(activity.participantId) ?? null)
-      : null
-    const mappedExpenseId = activity.expenseId
-      ? (expenseIdMap.get(activity.expenseId) ?? null)
-      : null
-
-    return {
-      id: randomId(),
-      groupId,
-      time: activity.time.toISOString(),
-      activityType:
-        activity.activityType as (typeof ActivityType)[keyof typeof ActivityType],
-      participantId: mappedParticipantId,
-      expenseId: mappedExpenseId,
-      data: activity.data ?? null,
-    }
-  })
-
-  const group: GroupDocument = {
-    id: groupId,
-    name: importValues.name,
-    information: importValues.information ?? null,
-    currency: importValues.currency,
-    currencyCode: importValues.currencyCode || null,
-    pinHash: null,
-    defaultSplitMode:
-      (importValues.defaultSplitMode as SplitMode | null | undefined) ??
-      SplitMode.EVENLY,
-    fixedExpenseDateGroups: false,
-    version: 0,
-    createdAt: new Date().toISOString(),
-    lastActivityAt: new Date().toISOString(),
-    lastSeenAt: new Date().toISOString(),
-    deletedAt: null,
-    participants,
-    expenses,
-    activities,
-  }
-
-  await getRepository().create(group)
-  return mapGroup(group)
-}
-
-/** Create a new group from a Tricount GDPR CSV export (new IDs). */
-export async function createGroupFromTricountCsv(
-  csvText: string,
-  targetCurrencyCode?: string,
-) {
-  const parsed = await parseTricountCsv(csvText, targetCurrencyCode)
-  const now = new Date().toISOString()
-  const group: GroupDocument = {
-    id: parsed.participants[0]?.groupId ?? randomId(),
-    name: parsed.name,
-    information: null,
-    currency: parsed.currency,
-    currencyCode: parsed.currencyCode,
-    pinHash: null,
-    defaultSplitMode: SplitMode.EVENLY,
-    fixedExpenseDateGroups: false,
-    version: 0,
-    createdAt: now,
-    lastActivityAt: now,
-    lastSeenAt: now,
-    deletedAt: null,
-    participants: parsed.participants,
-    expenses: parsed.expenses,
-    activities: [],
-  }
-
-  // Keep participant/expense groupIds aligned if randomId above was used
-  const groupId = group.id
-  for (const participant of group.participants) {
-    participant.groupId = groupId
-  }
-  for (const expense of group.expenses) {
-    expense.groupId = groupId
-  }
-
-  await getRepository().create(group)
-  return mapGroup(group)
-}
-
-/** Create a new group from a Splitwise CSV export (new IDs). */
-export async function createGroupFromSplitwiseCsv(csvText: string) {
-  const parsed = parseSplitwiseCsv(csvText)
-  const now = new Date().toISOString()
-  const group: GroupDocument = {
-    id: parsed.participants[0]?.groupId ?? randomId(),
-    name: parsed.name,
-    information: null,
-    currency: parsed.currency,
-    currencyCode: parsed.currencyCode,
-    pinHash: null,
-    defaultSplitMode: SplitMode.EVENLY,
-    fixedExpenseDateGroups: false,
-    version: 0,
-    createdAt: now,
-    lastActivityAt: now,
-    lastSeenAt: now,
-    deletedAt: null,
-    participants: parsed.participants,
-    expenses: parsed.expenses,
-    activities: [],
-  }
-
-  const groupId = group.id
-  for (const participant of group.participants) {
-    participant.groupId = groupId
-  }
-  for (const expense of group.expenses) {
-    expense.groupId = groupId
-  }
-
-  await getRepository().create(group)
-  return mapGroup(group)
-}
-
 const CLIENT_EXPENSE_ID = /^[A-Za-z0-9_-]{21}$/
-
-/** Receipt copies per JSON import, so one import cannot run for minutes. */
-const MAX_IMPORTED_DOCUMENTS = 200
 
 export async function createExpense(
   expenseFormValues: ExpenseFormValues,
@@ -765,29 +525,58 @@ export async function createExpense(
   if (expenseId !== undefined && !CLIENT_EXPENSE_ID.test(expenseId)) {
     throw new Error('Invalid expense id')
   }
-  // Inserts upsert on the global primary key. A reused id would overwrite
-  // the existing row, including one in another group.
-  if (await getRepository().expenseIdExists(id)) {
-    throw new Error('Expense id already exists')
+  // Without a document store (PORT.md step 5) nothing can have been uploaded.
+  if (expenseFormValues.documents.length > 0 && !documentsConfigured()) {
+    throw new Error('Receipt photos are not available')
   }
-  return withExpenseWrite(groupId, (meta) => {
-    assertParticipantsInGroup(meta.participants, expenseFormValues)
-    assertValidShares(expenseFormValues)
-    const expense = buildExpenseFromForm(expenseFormValues, groupId, id)
-    return {
-      value: expense,
-      mutation: {
-        insertExpenses: [expense],
-        insertActivities: [
-          makeActivity(groupId, ActivityType.CREATE_EXPENSE, {
-            participantId: actingParticipant(meta.participants, participantId),
-            expenseId: id,
-            data: expenseFormValues.title,
-          }),
-        ],
-      },
+  try {
+    return await withExpenseWrite(groupId, (meta) => {
+      assertParticipantsInGroup(meta.participants, expenseFormValues)
+      assertValidShares(expenseFormValues)
+      const expense = buildExpenseFromForm(expenseFormValues, groupId, id)
+      return {
+        value: expense,
+        mutation: {
+          insertExpenses: [expense],
+          insertActivities: [
+            makeActivity(groupId, ActivityType.CREATE_EXPENSE, {
+              participantId: actingParticipant(
+                meta.participants,
+                participantId,
+              ),
+              expenseId: id,
+              data: expenseFormValues.title,
+            }),
+          ],
+        },
+      }
+    })
+  } catch (error) {
+    // The primary key is global and the insert is a plain one, so a reused
+    // id fails the whole write, in this group or any other. No read before
+    // the write is needed to find that out.
+    if (isExpenseIdTaken(error)) throw new Error(EXPENSE_ID_EXISTS)
+    throw error
+  }
+}
+
+/** The offline queue reads this text as "already saved" (offline-queue.ts). */
+export const EXPENSE_ID_EXISTS = 'Expense id already exists'
+
+export function isExpenseIdTaken(error: unknown): boolean {
+  // D1 puts the SQLite message in `message`; some runtimes keep it in `cause`.
+  let current = error
+  for (let depth = 0; depth < 4 && current; depth++) {
+    const { message, cause } = current as { message?: unknown; cause?: unknown }
+    if (
+      typeof message === 'string' &&
+      message.includes('UNIQUE constraint failed: expenses.id')
+    ) {
+      return true
     }
-  })
+    current = cause
+  }
+  return false
 }
 
 export async function deleteExpense(
@@ -823,7 +612,6 @@ export async function getGroupExpensesParticipants(groupId: string) {
 export async function getGroups(groupIds: string[]) {
   const summaries = await getRepository().listSummaries(groupIds)
   const visible = summaries.filter((group) => !group.deletedAt)
-  const { isGroupUnlocked } = await import('@/lib/group-access')
   return Promise.all(
     visible.map(async (group) => {
       const locked =
@@ -870,6 +658,11 @@ export async function updateExpense(
       expenseId,
       existingExpense,
     )
+    if (!documentsConfigured()) {
+      // No document store (PORT.md step 5): the rows of photos stored
+      // elsewhere stay as they are, whatever the form sent.
+      updated.documents = existingExpense.documents
+    }
     const keptUrls = new Set(updated.documents.map((d) => d.url))
     droppedDocumentUrls = existingExpense.documents
       .map((d) => d.url)
@@ -934,6 +727,7 @@ export async function updateGroup(
             groupFormValues.currentPin,
             groupId,
             group.pinHash,
+            pinSecret(),
           )
           if (!matches) {
             throw new Error('Incorrect PIN')
@@ -949,12 +743,17 @@ export async function updateGroup(
             groupFormValues.currentPin,
             groupId,
             group.pinHash,
+            pinSecret(),
           )
           if (!matches) {
             throw new Error('Incorrect PIN')
           }
         }
-        group.pinHash = await hashGroupPin(groupFormValues.newPin, groupId)
+        group.pinHash = await hashGroupPin(
+          groupFormValues.newPin,
+          groupId,
+          pinSecret(),
+        )
       }
 
       const nextIds = new Set(
@@ -1000,40 +799,58 @@ export async function updateGroup(
   )
 }
 
-export async function verifyGroupPin(groupId: string, pin: string) {
-  const group = await getRepository().getMeta(groupId)
-  if (!group) return false
-  if (!group.pinHash) return true
-  const matches = await pinMatchesHash(pin, groupId, group.pinHash)
-  if (!matches) return false
-  if (isLegacyPinHash(group.pinHash)) {
-    try {
-      await withGroupWrite(
-        groupId,
-        async (fresh) => {
-          if (fresh.pinHash && isLegacyPinHash(fresh.pinHash)) {
-            fresh.pinHash = await hashGroupPin(pin, groupId)
-          }
-        },
-        { load: 'meta', touchActivity: false },
-      )
-    } catch {
-      // Upgrade is best-effort; verification already succeeded.
-    }
+/**
+ * Check a PIN. `pinHash` is the hash stored when this returns, which the
+ * unlock cookie must be bound to: a hash in an older format (PBKDF2 from a
+ * spli7 backup, SHA-256 before that) is replaced by a keyed one here, and a
+ * cookie for the old hash would stop working at once.
+ */
+export async function verifyGroupPin(
+  groupId: string,
+  pin: string,
+): Promise<{ ok: boolean; pinHash: string | null }> {
+  const group = await readGroupMeta(groupId)
+  if (!group) return { ok: false, pinHash: null }
+  if (!group.pinHash) return { ok: true, pinHash: null }
+  const secret = pinSecret()
+  if (!(await pinMatchesHash(pin, groupId, group.pinHash, secret))) {
+    return { ok: false, pinHash: group.pinHash }
   }
-  return true
+  if (isCurrentPinHash(group.pinHash)) {
+    return { ok: true, pinHash: group.pinHash }
+  }
+  let pinHash: string | null = group.pinHash
+  try {
+    pinHash = await withGroupWrite(
+      groupId,
+      async (fresh) => {
+        // Only the hash that was just verified is replaced: someone may have
+        // changed the PIN meanwhile.
+        if (fresh.pinHash === group.pinHash) {
+          fresh.pinHash = await hashGroupPin(pin, groupId, secret)
+        }
+        return fresh.pinHash ?? null
+      },
+      { load: 'meta', touchActivity: false, allowDeleted: true },
+    )
+  } catch (error) {
+    // The upgrade is best effort, the PIN was right: the old hash stays and
+    // the next unlock tries again.
+    console.error('PIN hash upgrade failed', groupId, error)
+  }
+  return { ok: true, pinHash }
 }
 
 export async function getGroup(groupId: string) {
-  const group = await getRepository().getMeta(groupId)
+  const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt) return null
-  touchLastSeen(groupId)
+  touchLastSeen(groupId, group.lastSeenAt)
   return mapGroup(group)
 }
 
 /** Includes soft-deleted groups (for restore UI). */
 export async function getGroupIncludingDeleted(groupId: string) {
-  const group = await getRepository().getMeta(groupId)
+  const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt === PENDING_CREATE_DELETED_AT) return null
   return mapGroup(group)
 }
@@ -1075,6 +892,8 @@ export async function cleanupExpiredGroups(now = new Date()) {
 
   for (const group of rows) {
     if (group.deletedAt) {
+      // An import whose chunks are still arriving looks long deleted.
+      if (isImportRunning(group, now)) continue
       if (isSoftDeleteExpired(group.deletedAt, now)) {
         await getRepository().delete(group.id)
         await deleteGroupDocuments(group.id).catch((error) => {
@@ -1124,16 +943,42 @@ export async function materializeDueRecurringExpenses(groupId: string) {
       now.getUTCMinutes(),
     ),
   )
-  if (!(await getRepository().hasDueRecurring(groupId, utcNow.toISOString()))) {
-    return false
-  }
-  // Generated copies are not user activity: touching lastActivityAt here
-  // would keep an abandoned group with a recurring expense alive forever.
-  return withGroupWrite(
-    groupId,
-    (fresh) => createRecurringExpensesForGroup(fresh),
-    { touchActivity: false, commit: (mutated) => mutated },
-  )
+  const nowIso = utcNow.toISOString()
+  // One cheap check for all the reads of a request (list, balances, …).
+  return memoInRequest(`recurring:${groupId}`, async () => {
+    if (!(await getRepository().hasDueRecurring(groupId, nowIso))) {
+      return false
+    }
+    try {
+      return await withExpenseWrite(groupId, async (meta) => {
+        // Only the due expenses are loaded, not the group: a large group
+        // would not fit the CPU time of one request.
+        const due = await getRepository().listDueRecurringExpenses(
+          groupId,
+          nowIso,
+        )
+        const { inserted, updated } = createRecurringExpenses(groupId, due)
+        return {
+          value: inserted.length > 0,
+          skip: inserted.length === 0,
+          mutation: {
+            insertExpenses: inserted,
+            upsertExpenses: updated,
+            // Generated copies are not user activity: touching
+            // lastActivityAt here would keep an abandoned group with a
+            // recurring expense alive forever.
+            lastActivityAt: meta.lastActivityAt ?? meta.createdAt,
+          },
+        }
+      })
+    } catch (error) {
+      // Deleted between the check and the write: nothing to create.
+      if (error instanceof Error && /^Invalid group ID/.test(error.message)) {
+        return false
+      }
+      throw error
+    }
+  })
 }
 
 export async function materializeAllDueRecurringExpenses() {
@@ -1163,12 +1008,10 @@ export async function getGroupExpenses(
     untagged?: boolean
   },
 ) {
-  if (await materializeDueRecurringExpenses(groupId)) {
-    // reloaded below
-  }
-  const group = await getRepository().getMeta(groupId)
+  await materializeDueRecurringExpenses(groupId)
+  const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt) return []
-  touchLastSeen(groupId)
+  touchLastSeen(groupId, group.lastSeenAt)
 
   const compact = options?.length === undefined
   const expenses = await getRepository().listExpenses(groupId, {
@@ -1239,13 +1082,15 @@ export async function getGroupBalances(groupId: string): Promise<Balances> {
   const rows = await repository.getBalances(groupId)
   if (rows) {
     // [] is also what a deleted group returns; do not bump it.
-    if (rows.length > 0) touchLastSeen(groupId)
+    if (rows.length > 0) {
+      touchLastSeen(groupId, (await peekGroupMeta(groupId))?.lastSeenAt)
+    }
     return balancesFromRows(rows)
   }
 
   const group = await repository.getMeta(groupId)
   if (!group || group.deletedAt) return {}
-  touchLastSeen(groupId)
+  touchLastSeen(groupId, group.lastSeenAt)
   const expenses = await repository.listExpenses(groupId, {
     documents: false,
     recurring: false,
@@ -1310,7 +1155,7 @@ function recurringPayerNames(participants: Participant[], expense: Expense) {
  */
 export async function getRecurringExpenseSeries(groupId: string) {
   await materializeDueRecurringExpenses(groupId)
-  const group = await getRepository().getMeta(groupId)
+  const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt) return []
   const expenses = await getRepository().listExpenses(groupId, {
     documents: false,
@@ -1347,7 +1192,7 @@ export async function getRecurringExpenseSeriesDetail(
   seriesId: string,
 ) {
   await materializeDueRecurringExpenses(groupId)
-  const group = await getRepository().getMeta(groupId)
+  const group = await readGroupMeta(groupId)
   if (!group || group.deletedAt) return { current: null, occurrences: [] }
   const expenses = await getRepository().listExpenses(groupId, {
     documents: false,
@@ -1494,7 +1339,15 @@ export async function logActivity(
   }))
 }
 
-function createRecurringExpensesForGroup(group: GroupDocument): boolean {
+/**
+ * The occurrences that are due, from the expenses whose open link is due.
+ * `updated` are the given expenses with their link closed.
+ */
+function createRecurringExpenses(
+  groupId: string,
+  due: Expense[],
+): { inserted: Expense[]; updated: Expense[] } {
+  const group = { id: groupId, expenses: due.slice() }
   const localDate = new Date()
   const utcDateFromLocal = new Date(
     Date.UTC(
@@ -1506,7 +1359,7 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
     ),
   )
 
-  let mutated = false
+  const inserted: Expense[] = []
   const dueLinks = group.expenses.filter(
     (expense) =>
       expense.recurringExpenseLink &&
@@ -1610,8 +1463,7 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
         }
       }
 
-      group.expenses.push(newExpense)
-      mutated = true
+      inserted.push(newExpense)
 
       currentExpenseRecord = newExpense
       link = newExpense.recurringExpenseLink
@@ -1619,7 +1471,11 @@ function createRecurringExpensesForGroup(group: GroupDocument): boolean {
     }
   }
 
-  return mutated
+  // An expense none was created from (its end date came first) is unchanged.
+  const updated = dueLinks.filter(
+    (expense) => expense.recurringExpenseLink?.nextExpenseCreatedAt != null,
+  )
+  return { inserted, updated }
 }
 
 function createPayloadForNewRecurringExpenseLink(
@@ -1648,10 +1504,10 @@ function createPayloadForNewRecurringExpenseLink(
 }
 
 export async function getGroupForExport(groupId: string) {
-  const group = await getRepository().getMeta(groupId)
+  const group = await readGroupMeta(groupId)
   // Soft-deleted groups list no expenses, so an export would be misleading.
   if (!group || group.deletedAt) return null
-  touchLastSeen(groupId)
+  touchLastSeen(groupId, group.lastSeenAt)
 
   const [expenses, activities] = await Promise.all([
     getRepository().listExpenses(groupId),

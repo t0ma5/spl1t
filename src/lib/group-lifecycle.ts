@@ -124,3 +124,24 @@ export function nextRecurringDate(
   }
   return nextDate
 }
+
+/** How long an import may pause between two chunks before it counts as abandoned. */
+export const IMPORT_IDLE_HOURS = 1
+
+/**
+ * Whether a pending group is an import still being written. Every chunk
+ * renews `lastActivityAt`, so the cleanup leaves a running import alone and
+ * purges one that stopped.
+ */
+export function isImportRunning(
+  group: {
+    deletedAt?: string | null
+    lastActivityAt?: string | null
+    createdAt: string
+  },
+  now = new Date(),
+): boolean {
+  if (group.deletedAt !== PENDING_CREATE_DELETED_AT) return false
+  const last = new Date(group.lastActivityAt ?? group.createdAt).getTime()
+  return now.getTime() - last < IMPORT_IDLE_HOURS * 60 * 60 * 1000
+}

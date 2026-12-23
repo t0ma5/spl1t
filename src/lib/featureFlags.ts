@@ -1,18 +1,15 @@
-'use server'
-
-import { documentsConfigured } from './documents'
 import { env } from './env'
 
-export async function getRuntimeFeatureFlags() {
+/**
+ * Flags of the build (NEXT_PUBLIC_*). Receipt photos stay off until the
+ * API has a document store again (PORT.md step 5, R2).
+ */
+export function getRuntimeFeatureFlags() {
   return {
-    // Receipt photos need the flag and a connected private Vercel Blob store.
-    enableExpenseDocuments:
-      env.NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS && documentsConfigured(),
+    enableExpenseDocuments: false,
     enableReceiptExtract: env.NEXT_PUBLIC_ENABLE_RECEIPT_EXTRACT,
     enableCategoryExtract: env.NEXT_PUBLIC_ENABLE_CATEGORY_EXTRACT,
   }
 }
 
-export type RuntimeFeatureFlags = Awaited<
-  ReturnType<typeof getRuntimeFeatureFlags>
->
+export type RuntimeFeatureFlags = ReturnType<typeof getRuntimeFeatureFlags>

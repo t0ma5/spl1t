@@ -12,7 +12,7 @@ import {
   getTotalGroupSpending,
 } from '@/lib/totals'
 import { baseProcedure } from '@/trpc/init'
-import { z } from 'zod'
+import * as z from 'zod'
 
 export const getGroupStatsProcedure = baseProcedure
   .input(

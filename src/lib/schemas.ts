@@ -434,6 +434,243 @@ const importPaidByEntrySchema = z.object({
   amount: importAmountSchema,
 })
 
+/** Most expenses and activity rows one import may hold. */
+export const IMPORT_MAX_EXPENSES = 10_000
+export const IMPORT_MAX_ACTIVITIES = 50_000
+
+export const importParticipantSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1).max(50),
+  // Lenient: an export from another version may hold methods this
+  // one does not know; those are dropped, not fatal.
+  paymentMethods: z
+    .unknown()
+    .optional()
+    .transform((value) => parsePaymentMethods(value ?? [])),
+})
+
+export const importExpenseSchema = z.object({
+  id: z.string().optional(),
+  createdAt: z.coerce.date(),
+  expenseDate: z.coerce.date(),
+  title: z.string().min(1).max(200),
+  category: z
+    .object({
+      id: z.number().int().optional(),
+      grouping: z.string().optional(),
+      name: z.string().optional(),
+    })
+    .nullish(),
+  amount: importAmountSchema,
+  originalAmount: z.number().int().nullish(),
+  originalCurrency: z.string().nullish(),
+  conversionRate: z.number().nullish(),
+  paidBy: z.array(importPaidByEntrySchema).min(1).max(100).optional(),
+  paidById: z.string().min(1).optional(),
+  paidFor: z
+    .array(
+      z.object({
+        participantId: z.string().min(1),
+        shares: z.number().int(),
+      }),
+    )
+    .min(1)
+    .max(500),
+  isReimbursement: z.boolean(),
+  splitMode: z.enum(['EVENLY', 'BY_SHARES', 'BY_PERCENTAGE', 'BY_AMOUNT']),
+  recurrenceRule: z
+    .enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
+    .nullish(),
+  // exportVersion 6.
+  recurrenceInterval: z
+    .number()
+    .refine(isRecurrenceInterval)
+    .optional()
+    .default(1),
+  recurrenceEndDate: z.string().refine(isDateOnly).nullish(),
+  notes: z.string().max(EXPENSE_NOTES_MAX).nullish(),
+  // Tag names (exportVersion 5). Bad names are dropped, not fatal.
+  tags: z
+    .array(z.unknown())
+    .max(EXPENSE_TAGS_MAX * 5)
+    .optional()
+    .transform((names) =>
+      uniqueExpenseTags(
+        (names ?? []).flatMap((name) => {
+          const parsed = tagNameSchema.safeParse(name)
+          return parsed.success ? [{ name: parsed.data }] : []
+        }),
+      ).slice(0, EXPENSE_TAGS_MAX),
+    ),
+  documents: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(30).optional(),
+        // Older exports may hold upstream S3 links; the importer only
+        // copies this app's own receipts and drops the rest.
+        url: z.string().max(2000),
+        width: z.number().int().min(1),
+        height: z.number().int().min(1),
+      }),
+    )
+    .max(100)
+    .optional()
+    .default([]),
+})
+
+export const importActivitySchema = z.object({
+  time: z.coerce.date(),
+  activityType: z.enum([
+    'UPDATE_GROUP',
+    'CREATE_EXPENSE',
+    'UPDATE_EXPENSE',
+    'DELETE_EXPENSE',
+  ]),
+  participantId: z.string().nullish(),
+  expenseId: z.string().nullish(),
+  data: z.string().max(2000).nullish(),
+})
+
+type ImportIssues = {
+  addIssue(issue: {
+    code: 'custom'
+    message: string
+    path: (string | number)[]
+  }): void
+}
+
+/** Participants of an import: no id and no name twice. */
+export function checkImportParticipants(
+  participants: { id: string; name: string }[],
+  ctx: ImportIssues,
+) {
+  const seenIds = new Set<string>()
+  const seenNames = new Set<string>()
+  participants.forEach((participant, index) => {
+    if (seenIds.has(participant.id)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'duplicateParticipantId',
+        path: ['participants', index, 'id'],
+      })
+    }
+    seenIds.add(participant.id)
+    if (seenNames.has(participant.name)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'duplicateParticipantName',
+        path: ['participants', index, 'name'],
+      })
+    }
+    seenNames.add(participant.name)
+  })
+}
+
+/**
+ * The rules one imported expense must meet. Shared by the whole-file check
+ * in the browser and the per-chunk check on the server.
+ */
+export function checkImportExpense(
+  expense: z.output<typeof importExpenseSchema>,
+  expenseIndex: number,
+  participantIds: ReadonlySet<string>,
+  ctx: ImportIssues,
+) {
+  /** Flags a participant listed twice in one expense's paidBy or paidFor. */
+  const checkUnique = (
+    entries: { participantId: string }[],
+    expenseIndex: number,
+    field: 'paidBy' | 'paidFor',
+  ) => {
+    const seen = new Set<string>()
+    entries.forEach((entry, index) => {
+      if (seen.has(entry.participantId)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: field === 'paidBy' ? 'duplicatePaidBy' : 'duplicatePaidFor',
+          path: ['expenses', expenseIndex, field, index, 'participantId'],
+        })
+      }
+      seen.add(entry.participantId)
+    })
+  }
+
+  const paidByEntries =
+    expense.paidBy && expense.paidBy.length > 0
+      ? expense.paidBy
+      : expense.paidById
+        ? [{ participantId: expense.paidById, amount: expense.amount }]
+        : []
+
+  checkUnique(paidByEntries, expenseIndex, 'paidBy')
+  checkUnique(expense.paidFor, expenseIndex, 'paidFor')
+
+  const paidTotal = paidByEntries.reduce((sum, entry) => sum + entry.amount, 0)
+  if (paidByEntries.length > 0 && paidTotal !== expense.amount) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'paidBySum',
+      path: ['expenses', expenseIndex, 'paidBy'],
+    })
+  }
+
+  // Shares are weights, so they must all be positive. A BY_AMOUNT income
+  // (negative amount) may instead carry all-negative shares, as earlier
+  // imports stored refunds that way; mixed signs are always rejected.
+  const sharesValid =
+    expense.paidFor.every(({ shares }) => shares > 0) ||
+    (expense.splitMode === 'BY_AMOUNT' &&
+      expense.amount < 0 &&
+      expense.paidFor.every(({ shares }) => shares < 0))
+  if (!sharesValid) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'noZeroShares',
+      path: ['expenses', expenseIndex, 'paidFor'],
+    })
+  }
+
+  if (paidByEntries.length === 0) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'unknownPaidBy',
+      path: ['expenses', expenseIndex, 'paidBy'],
+    })
+  }
+
+  paidByEntries.forEach((entry, paidByIndex) => {
+    if (!participantIds.has(entry.participantId)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'unknownPaidBy',
+        path: [
+          'expenses',
+          expenseIndex,
+          'paidBy',
+          paidByIndex,
+          'participantId',
+        ],
+      })
+    }
+  })
+
+  expense.paidFor.forEach((paidFor, paidForIndex) => {
+    if (!participantIds.has(paidFor.participantId)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'unknownPaidFor',
+        path: [
+          'expenses',
+          expenseIndex,
+          'paidFor',
+          paidForIndex,
+          'participantId',
+        ],
+      })
+    }
+  })
+}
+
 /** Matches the JSON shape produced by getGroupForExport /expenses/export/json */
 export const groupImportSchema = z
   .object({
@@ -446,238 +683,18 @@ export const groupImportSchema = z
     defaultSplitMode: z
       .enum(['EVENLY', 'BY_SHARES', 'BY_PERCENTAGE', 'BY_AMOUNT'])
       .nullish(),
-    participants: z
-      .array(
-        z.object({
-          id: z.string().min(1),
-          name: z.string().min(1).max(50),
-          // Lenient: an export from another version may hold methods this
-          // one does not know; those are dropped, not fatal.
-          paymentMethods: z
-            .unknown()
-            .optional()
-            .transform((value) => parsePaymentMethods(value ?? [])),
-        }),
-      )
-      .min(1)
-      .max(100),
-    expenses: z
-      .array(
-        z.object({
-          id: z.string().optional(),
-          createdAt: z.coerce.date(),
-          expenseDate: z.coerce.date(),
-          title: z.string().min(1).max(200),
-          category: z
-            .object({
-              id: z.number().int().optional(),
-              grouping: z.string().optional(),
-              name: z.string().optional(),
-            })
-            .nullish(),
-          amount: importAmountSchema,
-          originalAmount: z.number().int().nullish(),
-          originalCurrency: z.string().nullish(),
-          conversionRate: z.number().nullish(),
-          paidBy: z.array(importPaidByEntrySchema).min(1).max(100).optional(),
-          paidById: z.string().min(1).optional(),
-          paidFor: z
-            .array(
-              z.object({
-                participantId: z.string().min(1),
-                shares: z.number().int(),
-              }),
-            )
-            .min(1)
-            .max(500),
-          isReimbursement: z.boolean(),
-          splitMode: z.enum([
-            'EVENLY',
-            'BY_SHARES',
-            'BY_PERCENTAGE',
-            'BY_AMOUNT',
-          ]),
-          recurrenceRule: z
-            .enum(['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'YEARLY'])
-            .nullish(),
-          // exportVersion 6.
-          recurrenceInterval: z
-            .number()
-            .refine(isRecurrenceInterval)
-            .optional()
-            .default(1),
-          recurrenceEndDate: z.string().refine(isDateOnly).nullish(),
-          notes: z.string().max(EXPENSE_NOTES_MAX).nullish(),
-          // Tag names (exportVersion 5). Bad names are dropped, not fatal.
-          tags: z
-            .array(z.unknown())
-            .max(EXPENSE_TAGS_MAX * 5)
-            .optional()
-            .transform((names) =>
-              uniqueExpenseTags(
-                (names ?? []).flatMap((name) => {
-                  const parsed = tagNameSchema.safeParse(name)
-                  return parsed.success ? [{ name: parsed.data }] : []
-                }),
-              ).slice(0, EXPENSE_TAGS_MAX),
-            ),
-          documents: z
-            .array(
-              z.object({
-                id: z.string().min(1).max(30).optional(),
-                // Older exports may hold upstream S3 links; the importer only
-                // copies this app's own receipts and drops the rest.
-                url: z.string().max(2000),
-                width: z.number().int().min(1),
-                height: z.number().int().min(1),
-              }),
-            )
-            .max(100)
-            .optional()
-            .default([]),
-        }),
-      )
-      .max(10_000)
-      .default([]),
+    participants: z.array(importParticipantSchema).min(1).max(100),
+    expenses: z.array(importExpenseSchema).max(IMPORT_MAX_EXPENSES).default([]),
     activities: z
-      .array(
-        z.object({
-          time: z.coerce.date(),
-          activityType: z.enum([
-            'UPDATE_GROUP',
-            'CREATE_EXPENSE',
-            'UPDATE_EXPENSE',
-            'DELETE_EXPENSE',
-          ]),
-          participantId: z.string().nullish(),
-          expenseId: z.string().nullish(),
-          data: z.string().max(2000).nullish(),
-        }),
-      )
-      .max(50_000)
+      .array(importActivitySchema)
+      .max(IMPORT_MAX_ACTIVITIES)
       .default([]),
   })
   .superRefine((data, ctx) => {
     const participantIds = new Set(data.participants.map((p) => p.id))
-    const seenIds = new Set<string>()
-    const seenNames = new Set<string>()
-    data.participants.forEach((participant, index) => {
-      if (seenIds.has(participant.id)) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'duplicateParticipantId',
-          path: ['participants', index, 'id'],
-        })
-      }
-      seenIds.add(participant.id)
-      if (seenNames.has(participant.name)) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'duplicateParticipantName',
-          path: ['participants', index, 'name'],
-        })
-      }
-      seenNames.add(participant.name)
-    })
-
-    /** Flags a participant listed twice in one expense's paidBy or paidFor. */
-    const checkUnique = (
-      entries: { participantId: string }[],
-      expenseIndex: number,
-      field: 'paidBy' | 'paidFor',
-    ) => {
-      const seen = new Set<string>()
-      entries.forEach((entry, index) => {
-        if (seen.has(entry.participantId)) {
-          ctx.addIssue({
-            code: 'custom',
-            message:
-              field === 'paidBy' ? 'duplicatePaidBy' : 'duplicatePaidFor',
-            path: ['expenses', expenseIndex, field, index, 'participantId'],
-          })
-        }
-        seen.add(entry.participantId)
-      })
-    }
-
+    checkImportParticipants(data.participants, ctx)
     data.expenses.forEach((expense, expenseIndex) => {
-      const paidByEntries =
-        expense.paidBy && expense.paidBy.length > 0
-          ? expense.paidBy
-          : expense.paidById
-            ? [{ participantId: expense.paidById, amount: expense.amount }]
-            : []
-
-      checkUnique(paidByEntries, expenseIndex, 'paidBy')
-      checkUnique(expense.paidFor, expenseIndex, 'paidFor')
-
-      const paidTotal = paidByEntries.reduce(
-        (sum, entry) => sum + entry.amount,
-        0,
-      )
-      if (paidByEntries.length > 0 && paidTotal !== expense.amount) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'paidBySum',
-          path: ['expenses', expenseIndex, 'paidBy'],
-        })
-      }
-
-      // Shares are weights, so they must all be positive. A BY_AMOUNT income
-      // (negative amount) may instead carry all-negative shares, as earlier
-      // imports stored refunds that way; mixed signs are always rejected.
-      const sharesValid =
-        expense.paidFor.every(({ shares }) => shares > 0) ||
-        (expense.splitMode === 'BY_AMOUNT' &&
-          expense.amount < 0 &&
-          expense.paidFor.every(({ shares }) => shares < 0))
-      if (!sharesValid) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'noZeroShares',
-          path: ['expenses', expenseIndex, 'paidFor'],
-        })
-      }
-
-      if (paidByEntries.length === 0) {
-        ctx.addIssue({
-          code: 'custom',
-          message: 'unknownPaidBy',
-          path: ['expenses', expenseIndex, 'paidBy'],
-        })
-      }
-
-      paidByEntries.forEach((entry, paidByIndex) => {
-        if (!participantIds.has(entry.participantId)) {
-          ctx.addIssue({
-            code: 'custom',
-            message: 'unknownPaidBy',
-            path: [
-              'expenses',
-              expenseIndex,
-              'paidBy',
-              paidByIndex,
-              'participantId',
-            ],
-          })
-        }
-      })
-
-      expense.paidFor.forEach((paidFor, paidForIndex) => {
-        if (!participantIds.has(paidFor.participantId)) {
-          ctx.addIssue({
-            code: 'custom',
-            message: 'unknownPaidFor',
-            path: [
-              'expenses',
-              expenseIndex,
-              'paidFor',
-              paidForIndex,
-              'participantId',
-            ],
-          })
-        }
-      })
+      checkImportExpense(expense, expenseIndex, participantIds, ctx)
     })
   })
 

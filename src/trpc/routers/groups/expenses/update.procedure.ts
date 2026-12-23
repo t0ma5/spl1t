@@ -2,7 +2,7 @@ import { updateExpense } from '@/lib/api'
 import { assertGroupUnlocked } from '@/lib/group-access'
 import { expenseUpdateSchema } from '@/lib/schemas'
 import { baseProcedure } from '@/trpc/init'
-import { z } from 'zod'
+import * as z from 'zod'
 
 export const updateGroupExpenseProcedure = baseProcedure
   .input(

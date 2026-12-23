@@ -1,6 +1,5 @@
 'use client'
 import { ExpenseCard } from '@/app/groups/[groupId]/expenses/expense-card'
-import { getGroupExpensesAction } from '@/app/groups/[groupId]/expenses/expense-list-fetch-action'
 import { TagFilterButton } from '@/components/tag-filter-button'
 import { Button } from '@/components/ui/button'
 import { SearchBar } from '@/components/ui/search-bar'
@@ -22,10 +21,6 @@ import { useCurrentGroup } from '../current-group-context'
 import { OfflineQueuedExpenses } from '../offline-queued-expenses'
 
 const PAGE_SIZE = 20
-
-type ExpensesType = NonNullable<
-  Awaited<ReturnType<typeof getGroupExpensesAction>>
->
 
 export function ExpenseList() {
   const { groupId, group } = useCurrentGroup()

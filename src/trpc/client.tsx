@@ -67,6 +67,10 @@ export function TRPCProvider(
         httpBatchLink({
           transformer: superjson,
           url: getUrl(),
+          // The calls of one batch share one Function request and its 10 ms
+          // of CPU. All calls of a group page in one took up to 18 ms on
+          // Cloudflare, two at a time up to 7 ms.
+          maxItems: 2,
           fetch(url, options) {
             return fetch(url, { ...options, credentials: 'include' })
           },

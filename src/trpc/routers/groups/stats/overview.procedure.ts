@@ -17,7 +17,7 @@ import {
   getTotalGroupSpending,
 } from '@/lib/totals'
 import { baseProcedure } from '@/trpc/init'
-import { z } from 'zod'
+import * as z from 'zod'
 
 /**
  * Single data-loader for the stats page cards (summary, over time, by

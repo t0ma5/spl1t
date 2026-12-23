@@ -1,42 +1,22 @@
-import 'server-only'
-
-import { pinCookieName } from '@/lib/group-pin'
+import {
+  constantTimeEqual,
+  hmacSha256Hex,
+  pinCookieName,
+} from '@/lib/group-pin'
 
 const UNLOCK_MAX_AGE_SECONDS = 60 * 60 * 12
 
-function getPinSecret(): string {
-  const secret = process.env.PIN_SECRET
-  if (secret && secret.length >= 16) return secret
-  if (process.env.NODE_ENV !== 'production') {
-    return 'dev-only-pin-secret-change-me'
-  }
-  throw new Error('PIN_SECRET is not configured')
-}
-
-async function hmacHex(value: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(getPinSecret()),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  )
-  const sig = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    new TextEncoder().encode(value),
-  )
-  return Array.from(new Uint8Array(sig))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
-}
-
+/**
+ * The token is bound to the stored PIN hash: changing the PIN, or replacing
+ * an old-format hash, ends every cookie issued for the old one.
+ */
 export async function issueUnlockToken(
   groupId: string,
   pinHash: string,
+  secret: string,
 ): Promise<string> {
   const issuedAt = Date.now().toString()
-  const sig = await hmacHex(`${groupId}:${issuedAt}:${pinHash}`)
+  const sig = await hmacSha256Hex(secret, `${groupId}:${issuedAt}:${pinHash}`)
   return `${issuedAt}.${sig}`
 }
 
@@ -44,6 +24,7 @@ export async function verifyUnlockToken(
   groupId: string,
   token: string,
   pinHash: string,
+  secret: string,
 ): Promise<boolean> {
   const dot = token.indexOf('.')
   if (dot <= 0) return false
@@ -52,25 +33,11 @@ export async function verifyUnlockToken(
   const issued = Number(issuedAt)
   if (!Number.isFinite(issued)) return false
   if (Date.now() - issued > UNLOCK_MAX_AGE_SECONDS * 1000) return false
-  const expected = await hmacHex(`${groupId}:${issuedAt}:${pinHash}`)
-  if (expected.length !== sig.length) return false
-  let mismatch = 0
-  for (let i = 0; i < expected.length; i++) {
-    mismatch |= expected.charCodeAt(i) ^ sig.charCodeAt(i)
-  }
-  return mismatch === 0
-}
-
-export function unlockCookieOptions(token: string) {
-  return {
-    name: '',
-    value: token,
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax' as const,
-    path: '/',
-    maxAge: UNLOCK_MAX_AGE_SECONDS,
-  }
+  const expected = await hmacSha256Hex(
+    secret,
+    `${groupId}:${issuedAt}:${pinHash}`,
+  )
+  return constantTimeEqual(expected, sig)
 }
 
 export { pinCookieName, UNLOCK_MAX_AGE_SECONDS }

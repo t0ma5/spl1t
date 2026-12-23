@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import { bizum } from './methods/bizum'
 import { mobilepay } from './methods/mobilepay'
 import { paypal } from './methods/paypal'

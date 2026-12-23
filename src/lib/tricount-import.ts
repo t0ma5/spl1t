@@ -16,8 +16,14 @@ async function getExchangeRate(
   if (base === target) return 1
   const dateString = date.toISOString().split('T')[0]
   try {
+    // The parser runs in the browser, which may only talk to this site (CSP):
+    // the API proxies and caches the rates.
     const res = await fetch(
-      `https://api.frankfurter.dev/v2/rates?date=${dateString}&base=${base}&quotes=${target}`,
+      `/api/exchange-rates?${new URLSearchParams({
+        date: dateString,
+        base,
+        quote: target,
+      })}`,
     )
     if (res.ok) {
       const data = (await res.json()) as { quote: string; rate: number }[]

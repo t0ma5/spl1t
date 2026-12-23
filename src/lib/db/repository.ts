@@ -66,6 +66,15 @@ export type GroupExpenseMutation = {
   lastActivityAt?: string | null
 }
 
+export type ImportState = {
+  version: number
+  deletedAt: string | null
+  participantIds: string[]
+  expenseCount: number
+  activityCount: number
+  knownExpenseIds: string[]
+}
+
 export interface GroupRepository {
   get(id: string): Promise<GroupDocument | null>
   /** Header/PIN reads — does not hydrate expenses or activities. */
@@ -120,6 +129,36 @@ export interface GroupRepository {
     expectedVersion: number,
     owed: PaidForOwed[],
   ): Promise<boolean>
+  /**
+   * Expenses whose open recurring link is due by `nowIso`, fully loaded.
+   * `[]` for a missing or deleted group.
+   */
+  listDueRecurringExpenses(groupId: string, nowIso: string): Promise<Expense[]>
+  /**
+   * An import still being written (see `PENDING_CREATE_DELETED_AT`), in one
+   * read. `knownExpenseIds` are those of `checkExpenseIds` the group holds.
+   * Null when there is no such group.
+   */
+  getImportState(
+    groupId: string,
+    checkExpenseIds?: string[],
+  ): Promise<ImportState | null>
+  /**
+   * Add rows to a pending import as one guarded write. The group version
+   * counts the chunks: `expectedVersion` is the chunk's index, so a chunk is
+   * written once, in order, and a retry of a written one is a conflict.
+   */
+  appendImportChunk(
+    groupId: string,
+    expectedVersion: number,
+    chunk: { expenses: Expense[]; activities: Activity[]; at: string },
+  ): Promise<WriteResult>
+  /** Make a pending import visible once `expectedVersion` chunks are in. */
+  publishImport(
+    groupId: string,
+    expectedVersion: number,
+    at: string,
+  ): Promise<WriteResult>
   create(group: GroupDocument): Promise<void>
   /**
    * Replace the stored group if `expectedVersion` still matches.

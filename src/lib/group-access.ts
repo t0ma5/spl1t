@@ -1,6 +1,3 @@
-import 'server-only'
-
-import { getGroupIncludingDeleted } from '@/lib/api'
 import { getRepository } from '@/lib/db'
 import {
   issueUnlockToken,
@@ -8,79 +5,67 @@ import {
   UNLOCK_MAX_AGE_SECONDS,
   verifyUnlockToken,
 } from '@/lib/group-access-token'
+import { PENDING_CREATE_DELETED_AT } from '@/lib/group-lifecycle'
+import { readGroupMeta } from '@/lib/group-meta'
+import {
+  currentRequest,
+  readCookie,
+  requireRequest,
+  serializeCookie,
+} from '@/server/request-context'
 import { TRPCError } from '@trpc/server'
-import { cookies, headers } from 'next/headers'
 
 const PIN_WINDOW_MS = 15 * 60 * 1000
 const PIN_MAX_FAILURES = 8
 const PIN_LOCK_MS = 15 * 60 * 1000
 
-export async function readUnlockCookie(
-  groupId: string,
-): Promise<string | undefined> {
-  const jar = await cookies()
-  return jar.get(pinCookieName(groupId))?.value
-}
-
+/**
+ * Whether the current request carries a valid unlock cookie for the group.
+ * Pass `pinHash` when it is already loaded. Outside a request nothing is
+ * unlocked.
+ */
 export async function isGroupUnlocked(
   groupId: string,
   pinHash?: string | null,
 ): Promise<boolean> {
-  const token = await readUnlockCookie(groupId)
+  const request = currentRequest()
+  if (!request) return false
+  const token = readCookie(request.cookieHeader, pinCookieName(groupId))
   if (!token) return false
   const hash =
-    pinHash === undefined
-      ? (await getRepository().getMeta(groupId))?.pinHash
-      : pinHash
+    pinHash === undefined ? (await readGroupMeta(groupId))?.pinHash : pinHash
   if (!hash) return false
-  return verifyUnlockToken(groupId, token, hash)
-}
-
-export async function groupRequiresPin(groupId: string): Promise<boolean> {
-  const group = await getGroupIncludingDeleted(groupId)
-  return Boolean(group?.hasPin)
+  return verifyUnlockToken(groupId, token, hash, request.config.pinSecret)
 }
 
 export async function assertGroupUnlocked(groupId: string) {
-  const group = await getGroupIncludingDeleted(groupId)
-  if (!group) {
+  const group = await readGroupMeta(groupId)
+  // A group still being imported does not exist for anyone yet.
+  if (!group || group.deletedAt === PENDING_CREATE_DELETED_AT) {
     throw new TRPCError({ code: 'NOT_FOUND', message: 'Group not found' })
   }
-  if (!group.hasPin) return
-  if (await isGroupUnlocked(groupId)) return
+  if (!group.pinHash) return
+  if (await isGroupUnlocked(groupId, group.pinHash)) return
   throw new TRPCError({
     code: 'UNAUTHORIZED',
     message: 'PIN required',
   })
 }
 
-export async function setUnlockCookie(groupId: string) {
-  const group = await getRepository().getMeta(groupId)
-  if (!group?.pinHash) return
-  const token = await issueUnlockToken(groupId, group.pinHash)
-  const jar = await cookies()
-  jar.set(pinCookieName(groupId), token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
-    path: '/',
-    maxAge: UNLOCK_MAX_AGE_SECONDS,
-  })
-}
-
-export async function clientKeyFromRequest(): Promise<string> {
-  const h = await headers()
-  const ip =
-    h.get('x-forwarded-for')?.split(',')[0]?.trim() ||
-    h.get('x-real-ip') ||
-    h.get('cf-connecting-ip') ||
-    'unknown'
-  const data = new TextEncoder().encode(ip)
-  const digest = await crypto.subtle.digest('SHA-256', data)
-  return Array.from(new Uint8Array(digest))
-    .slice(0, 16)
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
+/** Unlock the group for this browser. `pinHash` is the hash now stored. */
+export async function setUnlockCookie(groupId: string, pinHash: string) {
+  const request = requireRequest()
+  const token = await issueUnlockToken(
+    groupId,
+    pinHash,
+    request.config.pinSecret,
+  )
+  request.setCookies.push(
+    serializeCookie(pinCookieName(groupId), token, {
+      maxAge: UNLOCK_MAX_AGE_SECONDS,
+      secure: request.config.secureCookies,
+    }),
+  )
 }
 
 // Across all addresses. The per-address limit alone does not stop an attacker
@@ -93,7 +78,7 @@ const PIN_GROUP_MAX_ATTEMPTS = 200
 const PIN_GROUP_LOCK_MS = 24 * 60 * 60 * 1000
 
 export async function beginPinAttempt(groupId: string) {
-  const clientKey = await clientKeyFromRequest()
+  const { clientKey } = requireRequest()
   const now = Date.now()
   const [state, groupState] = await Promise.all([
     getRepository().reservePinAttempt(groupId, clientKey, now, {
@@ -126,7 +111,7 @@ export async function assertRateLimit(
   scope: 'create-group' | 'import-group' | 'upload-document',
   limits: { windowMs: number; maxRequests: number },
 ) {
-  const clientKey = await clientKeyFromRequest()
+  const { clientKey } = requireRequest()
   const state = await getRepository().reservePinAttempt(
     `rate-limit-${scope}`,
     clientKey,
@@ -146,7 +131,7 @@ export async function assertRateLimit(
 }
 
 export async function clearPinFailures(groupId: string) {
-  const clientKey = await clientKeyFromRequest()
+  const { clientKey } = requireRequest()
   await getRepository().putPinAttempt(groupId, clientKey, {
     failCount: 0,
     windowStart: Date.now(),
@@ -154,16 +139,10 @@ export async function clearPinFailures(groupId: string) {
   })
 }
 
-export async function assertExportAccess(req: Request, groupId: string) {
-  const group = await getRepository().getMeta(groupId)
+/** For plain (non-tRPC) routes: may this request read the group's data? */
+export async function assertExportAccess(groupId: string) {
+  const group = await readGroupMeta(groupId)
   if (!group) return false
   if (!group.pinHash) return true
-  const cookieHeader = req.headers.get('cookie') ?? ''
-  const match = cookieHeader
-    .split(';')
-    .map((part) => part.trim())
-    .find((part) => part.startsWith(`${pinCookieName(groupId)}=`))
-  const token = match?.slice(`${pinCookieName(groupId)}=`.length)
-  if (!token || !group.pinHash) return false
-  return verifyUnlockToken(groupId, decodeURIComponent(token), group.pinHash)
+  return isGroupUnlocked(groupId, group.pinHash)
 }

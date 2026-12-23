@@ -7,7 +7,6 @@ import {
   cleanupExpiredGroups,
   createExpense,
   createGroup,
-  createGroupFromImport,
   deleteExpense,
   getGroupForExport,
   softDeleteGroup,
@@ -17,16 +16,39 @@ import { setRepositoryForTests } from '@/lib/db'
 import { createMemoryRepository } from '@/lib/db/memory'
 import {
   documentPathname,
+  documentsConfigured,
   documentUrl,
   isGroupDocumentUrl,
+  setDocumentStore,
   sniffImageType,
+  type DocumentStore,
 } from '@/lib/documents'
+import { importGroupForTest } from '@/lib/import-test-helper'
 import { groupImportSchema } from '@/lib/schemas'
-import * as blob from '@vercel/blob'
 
-// Jest swaps in __mocks__/@vercel/blob.ts, the same instance api.ts uses.
-const { __store, put } =
-  blob as unknown as typeof import('../../__mocks__/@vercel/blob')
+/** What PORT.md step 5 will implement on R2. */
+function memoryStore() {
+  const objects = new Map<string, number>()
+  const store: DocumentStore = {
+    delete: async (pathnames) => {
+      for (const pathname of pathnames) objects.delete(pathname)
+    },
+    deletePrefix: async (prefix) => {
+      let removed = 0
+      for (const pathname of Array.from(objects.keys())) {
+        if (pathname.startsWith(prefix) && objects.delete(pathname)) removed++
+      }
+      return removed
+    },
+    copy: async (from, to) => {
+      const size = objects.get(from)
+      if (size === undefined) throw new Error('not found')
+      objects.set(to, size)
+    },
+    sizes: async () => new Map(objects),
+  }
+  return { objects, store }
+}
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -56,28 +78,23 @@ async function setup() {
   return { group, form }
 }
 
-async function upload(groupId: string, docId: string) {
-  await put(
-    documentPathname(groupId, docId),
-    new Uint8Array([0xff, 0xd8, 0xff]),
-    {
-      contentType: 'image/jpeg',
-    },
-  )
-  return { id: docId, url: documentUrl(groupId, docId) }
-}
-
 describe('receipt photos', () => {
-  const token = process.env.BLOB_READ_WRITE_TOKEN
+  let objects: Map<string, number>
   beforeEach(() => {
-    process.env.BLOB_READ_WRITE_TOKEN = 'test'
-    __store.clear()
+    const memory = memoryStore()
+    objects = memory.objects
+    setDocumentStore(memory.store)
     setRepositoryForTests(createMemoryRepository())
   })
   afterEach(() => {
-    process.env.BLOB_READ_WRITE_TOKEN = token
+    setDocumentStore(null)
     setRepositoryForTests(null)
   })
+
+  function upload(groupId: string, docId: string) {
+    objects.set(documentPathname(groupId, docId), 3)
+    return { id: docId, url: documentUrl(groupId, docId) }
+  }
 
   it('tells images apart by their first bytes', () => {
     expect(sniffImageType(new Uint8Array([0xff, 0xd8, 0xff, 0xe0]))).toBe(
@@ -96,7 +113,7 @@ describe('receipt photos', () => {
 
   it('only accepts this group’s own receipt routes', async () => {
     const { group, form } = await setup()
-    const own = await upload(group.id, 'A'.repeat(21))
+    const own = upload(group.id, 'A'.repeat(21))
     await expect(createExpense(form([own]), group.id)).resolves.toBeTruthy()
 
     for (const url of [
@@ -112,52 +129,94 @@ describe('receipt photos', () => {
 
   it('deletes the photo when it is removed or its expense is deleted', async () => {
     const { group, form } = await setup()
-    const first = await upload(group.id, 'C'.repeat(21))
-    const second = await upload(group.id, 'D'.repeat(21))
+    const first = upload(group.id, 'C'.repeat(21))
+    const second = upload(group.id, 'D'.repeat(21))
     const expense = await createExpense(form([first, second]), group.id)
 
     await updateExpense(group.id, expense.id, form([second]))
     await flush()
-    expect(__store.has(documentPathname(group.id, first.id))).toBe(false)
-    expect(__store.has(documentPathname(group.id, second.id))).toBe(true)
+    expect(objects.has(documentPathname(group.id, first.id))).toBe(false)
+    expect(objects.has(documentPathname(group.id, second.id))).toBe(true)
 
     await deleteExpense(group.id, expense.id)
     await flush()
-    expect(__store.size).toBe(0)
+    expect(objects.size).toBe(0)
   })
 
   it('purges a group’s photos when the group is hard-deleted', async () => {
     const { group, form } = await setup()
-    await createExpense(
-      form([await upload(group.id, 'E'.repeat(21))]),
-      group.id,
-    )
+    await createExpense(form([upload(group.id, 'E'.repeat(21))]), group.id)
     await softDeleteGroup(group.id)
     const later = new Date(Date.now() + 40 * 24 * 60 * 60 * 1000)
     await cleanupExpiredGroups(later)
-    expect(__store.size).toBe(0)
+    expect(objects.size).toBe(0)
   })
 
-  it('copies receipts into an imported group and drops foreign links', async () => {
+  it('does not copy receipts into an imported group yet', async () => {
     const { group, form } = await setup()
-    const own = await upload(group.id, 'F'.repeat(21))
-    await createExpense(form([own]), group.id)
+    await createExpense(form([upload(group.id, 'F'.repeat(21))]), group.id)
     const exported = JSON.parse(
       JSON.stringify(await getGroupForExport(group.id)),
-    ) as { expenses: { documents: unknown[] }[] }
-    exported.expenses[0].documents.push({
-      url: 'https://s3.example.com/old.jpg',
-      width: 1,
-      height: 1,
-    })
+    )
 
-    const imported = await createGroupFromImport(
+    // The file still validates with its documents; the copy is step 5.
+    const { groupId } = await importGroupForTest(
       groupImportSchema.parse(exported),
     )
-    const copy = await getGroupForExport(imported.id)
-    const docs = copy?.expenses[0].documents ?? []
-    expect(docs).toHaveLength(1)
-    expect(isGroupDocumentUrl(docs[0].url, imported.id)).toBe(true)
-    expect(__store.size).toBe(2)
+    const copy = await getGroupForExport(groupId)
+    expect(copy?.expenses).toHaveLength(1)
+    expect(copy?.expenses[0].documents).toEqual([])
+    expect(objects.size).toBe(1)
+  })
+})
+
+describe('without a document store', () => {
+  let warn: jest.SpyInstance
+  beforeEach(() => {
+    setRepositoryForTests(createMemoryRepository())
+    warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  })
+  afterEach(() => {
+    setDocumentStore(null)
+    setRepositoryForTests(null)
+    warn.mockRestore()
+  })
+
+  it('keeps the rows of photos stored elsewhere and says what it left', async () => {
+    const { group, form } = await setup()
+    // As restored from a backup: the expense has a photo, this deployment
+    // has nowhere to read or delete it.
+    const { store } = memoryStore()
+    setDocumentStore(store)
+    const photo = {
+      id: 'G'.repeat(21),
+      url: documentUrl(group.id, 'G'.repeat(21)),
+    }
+    const expense = await createExpense(form([photo]), group.id)
+    setDocumentStore(null)
+    expect(documentsConfigured()).toBe(false)
+
+    // An edit that sends no documents does not drop the row.
+    await updateExpense(group.id, expense.id, {
+      ...form([]),
+      title: 'Lunch',
+    })
+    const exported = await getGroupForExport(group.id)
+    expect(exported?.expenses[0].title).toBe('Lunch')
+    expect(exported?.expenses[0].documents).toHaveLength(1)
+    expect(warn).not.toHaveBeenCalled()
+
+    // New photos cannot be attached.
+    await expect(createExpense(form([photo]), group.id)).rejects.toThrow(
+      'Receipt photos are not available',
+    )
+
+    // Deleting the expense is logged with the photo it leaves behind.
+    await deleteExpense(group.id, expense.id)
+    await flush()
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining('no store configured'),
+      documentPathname(group.id, photo.id),
+    )
   })
 })

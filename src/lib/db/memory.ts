@@ -11,7 +11,11 @@ import type {
   PinAttemptState,
   WriteResult,
 } from '@/lib/db/repository'
-import { getLastActivityAt, isPastRecurrenceEnd } from '@/lib/group-lifecycle'
+import {
+  getLastActivityAt,
+  isPastRecurrenceEnd,
+  PENDING_CREATE_DELETED_AT,
+} from '@/lib/group-lifecycle'
 import {
   RecurrenceRule,
   type Activity,
@@ -281,6 +285,69 @@ export function createMemoryRepository(
             expense.recurrenceEndDate,
           ),
       )
+    },
+    async listDueRecurringExpenses(groupId, nowIso) {
+      const group = groups.get(groupId)
+      if (!group || group.deletedAt) return []
+      const now = new Date(nowIso).getTime()
+      return clone(
+        group.expenses.filter(
+          (expense) =>
+            expense.recurringExpenseLink &&
+            expense.recurringExpenseLink.nextExpenseCreatedAt === null &&
+            new Date(expense.recurringExpenseLink.nextExpenseDate).getTime() <=
+              now &&
+            !isPastRecurrenceEnd(
+              expense.recurringExpenseLink.nextExpenseDate,
+              expense.recurrenceEndDate,
+            ),
+        ),
+      )
+    },
+    async getImportState(groupId, checkExpenseIds = []) {
+      const group = groups.get(groupId)
+      if (!group) return null
+      return {
+        version: group.version ?? 0,
+        deletedAt: group.deletedAt ?? null,
+        participantIds: group.participants.map((p) => p.id),
+        expenseCount: group.expenses.length,
+        activityCount: group.activities.length,
+        knownExpenseIds: checkExpenseIds.filter((id) =>
+          group.expenses.some((expense) => expense.id === id),
+        ),
+      }
+    },
+    async appendImportChunk(groupId, expectedVersion, chunk) {
+      const existing = groups.get(groupId)
+      if (!existing || existing.deletedAt !== PENDING_CREATE_DELETED_AT) {
+        return 'conflict'
+      }
+      if ((existing.version ?? 0) !== expectedVersion) return 'conflict'
+      for (const expense of chunk.expenses) {
+        for (const group of Array.from(groups.values())) {
+          if (group.expenses.some((item) => item.id === expense.id)) {
+            throw new Error(`UNIQUE constraint failed: expenses.id`)
+          }
+        }
+      }
+      existing.expenses.push(...clone(resolveTags(groupId, chunk.expenses)))
+      existing.activities.push(...clone(chunk.activities))
+      existing.lastActivityAt = chunk.at
+      existing.version = expectedVersion + 1
+      return 'ok' satisfies WriteResult
+    },
+    async publishImport(groupId, expectedVersion, at) {
+      const existing = groups.get(groupId)
+      if (!existing || existing.deletedAt !== PENDING_CREATE_DELETED_AT) {
+        return 'conflict'
+      }
+      if ((existing.version ?? 0) !== expectedVersion) return 'conflict'
+      existing.deletedAt = null
+      existing.lastActivityAt = at
+      existing.lastSeenAt = at
+      existing.version = expectedVersion + 1
+      return 'ok' satisfies WriteResult
     },
     async getBalances(groupId) {
       const group = groups.get(groupId)

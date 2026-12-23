@@ -152,10 +152,11 @@ describe('group lifecycle', () => {
     }
     const id = 'A'.repeat(21)
     await createExpense(form, created.id, undefined, id)
-    // Skip the friendly pre-check: the insert itself must refuse the id.
-    jest.spyOn(repo, 'expenseIdExists').mockResolvedValue(false)
+    // No read before the write: the insert itself refuses the id.
+    const exists = jest.spyOn(repo, 'expenseIdExists')
     await expect(
       createExpense(form, created.id, undefined, id),
-    ).rejects.toThrow(/UNIQUE/)
+    ).rejects.toThrow('Expense id already exists')
+    expect(exists).not.toHaveBeenCalled()
   })
 })

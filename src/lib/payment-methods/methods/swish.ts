@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import { maskTail, truncate } from '../format'
 import type { PaymentMethodDefinition } from '../types'
 import { amountText, phoneField } from './shared'

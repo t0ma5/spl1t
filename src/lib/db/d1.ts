@@ -1353,6 +1353,100 @@ export const d1Repository: GroupRepository = {
     return rows.length > 0
   },
 
+  async listDueRecurringExpenses(groupId, nowIso) {
+    const db = await getD1()
+    const rows = await activeGroupRows<ExpenseRow>(
+      db,
+      groupId,
+      db
+        .prepare(
+          `SELECT e.* FROM expenses e
+           INNER JOIN recurring_expense_links r
+             ON r.current_frame_expense_id = e.id
+           WHERE e.group_id = ? AND r.next_expense_created_at IS NULL
+             AND r.next_expense_date <= ?
+             AND ${NOT_PAST_RECURRENCE_END_SQL}`,
+        )
+        .bind(groupId, nowIso),
+    )
+    return hydrateExpenses(db, rows)
+  },
+
+  async getImportState(groupId, checkExpenseIds = []) {
+    const db = await getD1()
+    const known = idInSelects(
+      db,
+      'SELECT id FROM expenses WHERE group_id = ? AND id IN',
+      checkExpenseIds,
+      [groupId],
+    )
+    const [groupRows, participantRows, expenseCount, activityCount, ...rest] =
+      await batchRows(db, [
+        db
+          .prepare('SELECT version, deleted_at FROM groups WHERE id = ?')
+          .bind(groupId),
+        db
+          .prepare('SELECT id FROM participants WHERE group_id = ?')
+          .bind(groupId),
+        db
+          .prepare('SELECT COUNT(*) AS n FROM expenses WHERE group_id = ?')
+          .bind(groupId),
+        db
+          .prepare('SELECT COUNT(*) AS n FROM activities WHERE group_id = ?')
+          .bind(groupId),
+        ...known,
+      ])
+    const group = (
+      groupRows as { version: number; deleted_at: string | null }[]
+    )[0]
+    if (!group) return null
+    return {
+      version: group.version,
+      deletedAt: group.deleted_at,
+      participantIds: (participantRows as { id: string }[]).map(
+        (row) => row.id,
+      ),
+      expenseCount: (expenseCount as { n: number }[])[0]?.n ?? 0,
+      activityCount: (activityCount as { n: number }[])[0]?.n ?? 0,
+      knownExpenseIds: (rest.flat() as { id: string }[]).map((row) => row.id),
+    }
+  },
+
+  async appendImportChunk(groupId, expectedVersion, chunk) {
+    const db = await getD1()
+    // Only a pending import takes chunks; `last_activity_at` shows the
+    // cleanup that it is still running.
+    const claim = db
+      .prepare(
+        `UPDATE groups SET last_activity_at = ?, version = version + 1
+         WHERE id = ? AND version = ? AND deleted_at = ?`,
+      )
+      .bind(chunk.at, groupId, expectedVersion, PENDING_CREATE_DELETED_AT)
+    return guardedBatch(db, [
+      claim,
+      claimGuard(db),
+      ...expenseInserts(db, groupId, chunk.expenses, 'insert'),
+      ...activityInserts(db, chunk.activities),
+    ])
+  },
+
+  async publishImport(groupId, expectedVersion, at) {
+    const db = await getD1()
+    const claim = db
+      .prepare(
+        `UPDATE groups SET deleted_at = NULL, last_activity_at = ?,
+           last_seen_at = ?, version = version + 1
+         WHERE id = ? AND version = ? AND deleted_at = ?`,
+      )
+      .bind(at, at, groupId, expectedVersion, PENDING_CREATE_DELETED_AT)
+    // The chunks skip the ledger; it is built once here.
+    return guardedBatch(db, [
+      claim,
+      claimGuard(db),
+      ...balanceRefresh(db, groupId),
+    ])
+  },
+
   async getBalances(groupId) {
     const db = await getD1()
     const [groupRows, balanceRows] = await batchRows(db, [

@@ -1,0 +1,11 @@
+# Local settings of the API (Pages Functions), read by `wrangler pages dev`.
+# Copy this file to .dev.vars; `npm run dev` does it when .dev.vars is missing.
+# .dev.vars is gitignored: never commit a real secret.
+#
+# In production these are set on the Pages project, not in a file:
+#   npx wrangler pages secret put PIN_SECRET
+
+# Key of the PIN hashes and unlock cookies. Required, 32 characters or more;
+# the API answers 500 without it. Changing it locks every group that has a
+# PIN, so set it once and keep a copy. This value is for local use only.
+PIN_SECRET=local-dev-only-pin-secret-0123456789abcdef

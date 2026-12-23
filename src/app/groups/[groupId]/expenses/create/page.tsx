@@ -19,7 +19,7 @@ export default async function ExpensePage({
   return (
     <CreateExpenseForm
       groupId={groupId}
-      runtimeFeatureFlags={await getRuntimeFeatureFlags()}
+      runtimeFeatureFlags={getRuntimeFeatureFlags()}
     />
   )
 }

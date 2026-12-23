@@ -1,9 +1,5 @@
-import { cached } from '@/app/cached-functions'
-import { Metadata } from 'next'
 import { PropsWithChildren } from 'react'
 import { GroupLayoutClient } from './layout.client'
-
-export const dynamic = 'force-dynamic'
 
 type Props = {
   params: Promise<{
@@ -11,18 +7,8 @@ type Props = {
   }>
 }
 
-export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const { groupId } = await params
-  const group = await cached.getGroup(groupId)
-
-  return {
-    title: {
-      default: group?.name ?? '',
-      template: `%s · ${group?.name} · spli7`,
-    },
-  }
-}
-
+// No database read here: the group, and with it the page title, is loaded
+// by the browser through the API (see layout.client.tsx).
 export default async function GroupLayout({
   children,
   params,

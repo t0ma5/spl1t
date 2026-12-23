@@ -5,7 +5,6 @@ jest.mock('nanoid', () => {
 
 import {
   createGroup,
-  createGroupFromImport,
   getGroup,
   getGroupForExport,
   updateGroup,
@@ -13,6 +12,7 @@ import {
 import { setRepositoryForTests } from '@/lib/db'
 import { diffGroupChildren } from '@/lib/db/group-patch'
 import { createMemoryRepository } from '@/lib/db/memory'
+import { importGroupForTest } from '@/lib/import-test-helper'
 import type { GroupDocument } from '@/lib/kv/types'
 import { groupFormSchema, groupImportSchema } from '@/lib/schemas'
 
@@ -69,11 +69,12 @@ describe('participant payment methods', () => {
 
     const exported = await getGroupForExport(group.id)
     expect(exported?.exportVersion).toBe(6)
-    const imported = await createGroupFromImport(
+    const { groupId } = await importGroupForTest(
       groupImportSchema.parse(JSON.parse(JSON.stringify(exported))),
     )
+    const imported = await getGroup(groupId)
     expect(
-      imported.participants.find((p) => p.name === 'Ada')?.paymentMethods,
+      imported?.participants.find((p) => p.name === 'Ada')?.paymentMethods,
     ).toEqual([{ type: 'mobilepay', phone: '+358401234567' }])
   })
 

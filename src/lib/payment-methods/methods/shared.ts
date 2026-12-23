@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import * as z from 'zod'
 import { minorToDecimalString, normalizePhone } from '../format'
 import type { PaymentRequest } from '../types'
 

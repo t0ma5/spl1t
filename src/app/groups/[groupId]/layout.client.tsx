@@ -8,6 +8,7 @@ import { trpc } from '@/trpc/client'
 import { useTranslations } from 'next-intl'
 import { PropsWithChildren, useEffect } from 'react'
 import { CurrentGroupProvider } from './current-group-context'
+import { useGroupDocumentTitle } from './group-document-title'
 import { GroupHeader } from './group-header'
 import { SaveGroupLocally } from './save-recent-group'
 
@@ -19,6 +20,7 @@ export function GroupLayoutClient({
   const t = useTranslations('Groups.NotFound')
   const tGroups = useTranslations('Groups')
   const { toast } = useToast()
+  useGroupDocumentTitle(data?.group?.name)
 
   useEffect(() => {
     if (data && !data.group) {

@@ -2,7 +2,7 @@ import { createGroup } from '@/lib/api'
 import { assertRateLimit } from '@/lib/group-access'
 import { groupFormSchema } from '@/lib/schemas'
 import { baseProcedure } from '@/trpc/init'
-import { z } from 'zod'
+import * as z from 'zod'
 
 export const createGroupProcedure = baseProcedure
   .input(

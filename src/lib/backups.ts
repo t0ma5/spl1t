@@ -1,5 +1,3 @@
-import 'server-only'
-
 import { getD1 } from '@/lib/db/client'
 import { del, list, put } from '@vercel/blob'
 import { gzipSync } from 'node:zlib'

@@ -20,7 +20,19 @@ const config: Config = {
     // Other checkouts of this repo, with their own copies of every test.
     '<rootDir>/.claude/',
   ],
-  transformIgnorePatterns: ['/node_modules/(?!(nanoid)/)'],
 }
 
-export default createJestConfig(config)
+// ESM-only packages the API tests load (superjson is tRPC's transformer).
+// next/jest puts its own "ignore node_modules" pattern first, so the list is
+// set after it built the config.
+const esmPackages = ['nanoid', 'superjson', 'copy-anything', 'is-what']
+
+const jestConfig = async () => ({
+  ...(await createJestConfig(config)()),
+  transformIgnorePatterns: [
+    `/node_modules/(?!(${esmPackages.join('|')})/)`,
+    '^.+\\.module\\.(css|sass|scss)$',
+  ],
+})
+
+export default jestConfig

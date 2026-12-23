@@ -7,12 +7,53 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { useToast } from '@/components/ui/use-toast'
+import {
+  buildExpensesCsv,
+  expensesCsvFilename,
+  type CsvExportGroup,
+} from '@/lib/export-csv'
 import { Download, FileDown, FileJson } from 'lucide-react'
 import { useTranslations } from 'next-intl'
-import Link from 'next/link'
+
+function exportJsonUrl(groupId: string) {
+  return `/api/groups/${groupId}/export/json`
+}
+
+function downloadFile(content: string, filename: string, type: string) {
+  const url = URL.createObjectURL(new Blob([content], { type }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
 
 export default function ExportButton({ groupId }: { groupId: string }) {
   const t = useTranslations('Expenses')
+  const tTags = useTranslations('Tags')
+  const { toast } = useToast()
+
+  // The CSV is built here from the JSON export, not on the server.
+  async function exportCsv() {
+    try {
+      const response = await fetch(exportJsonUrl(groupId), {
+        credentials: 'include',
+      })
+      if (!response.ok) throw new Error(`Export failed: ${response.status}`)
+      const group = (await response.json()) as CsvExportGroup
+      downloadFile(
+        buildExpensesCsv(group),
+        expensesCsvFilename(group.name),
+        'text/csv; charset=utf-8',
+      )
+    } catch {
+      toast({ description: tTags('loadError'), variant: 'destructive' })
+    }
+  }
+
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -22,30 +63,26 @@ export default function ExportButton({ groupId }: { groupId: string }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent>
         <DropdownMenuItem asChild>
-          <Link
-            prefetch={false}
-            href={`/groups/${groupId}/expenses/export/json`}
+          <a
+            href={exportJsonUrl(groupId)}
             target="_blank"
+            rel="noreferrer"
             title={t('exportJson')}
           >
             <div className="flex items-center gap-2">
               <FileJson className="w-4 h-4" />
               <p>{t('exportJson')}</p>
             </div>
-          </Link>
+          </a>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link
-            prefetch={false}
-            href={`/groups/${groupId}/expenses/export/csv`}
-            target="_blank"
+        <DropdownMenuItem onSelect={() => void exportCsv()}>
+          <div
+            className="flex items-center gap-2 cursor-pointer"
             title={t('exportCsv')}
           >
-            <div className="flex items-center gap-2">
-              <FileDown className="w-4 h-4" />
-              <p>{t('exportCsv')}</p>
-            </div>
-          </Link>
+            <FileDown className="w-4 h-4" />
+            <p>{t('exportCsv')}</p>
+          </div>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

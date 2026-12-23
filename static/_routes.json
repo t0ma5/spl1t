@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "include": [
+    "/api/trpc/*",
+    "/api/groups/*",
+    "/api/exchange-rates",
+    "/api/health",
+    "/api/health/*"
+  ],
+  "exclude": []
+}

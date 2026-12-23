@@ -2,7 +2,7 @@ import { getGroup, getGroupBalances } from '@/lib/api'
 import { isGroupUnlocked } from '@/lib/group-access'
 import { MAX_GROUPS_PER_QUERY } from '@/lib/group-query-limits'
 import { baseProcedure } from '@/trpc/init'
-import { z } from 'zod'
+import * as z from 'zod'
 
 /**
  * Aggregates a user's net balance across several groups at once.

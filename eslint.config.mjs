@@ -15,6 +15,9 @@ const eslintConfig = defineConfig([
     'tmp-pages-bind/**',
     'prisma.legacy/**',
     'migrations/**',
+    // Build output and wrangler's working files.
+    'dist/**',
+    '.wrangler/**',
   ]),
   {
     rules: {
