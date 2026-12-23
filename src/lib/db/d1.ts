@@ -92,33 +92,44 @@ function bool01(value: boolean | null | undefined): number {
   return value ? 1 : 0
 }
 
+/** Run reads as one batch; the rows of each statement, in order. */
+async function batchRows(
+  db: SqlDatabase,
+  stmts: SqlStatement[],
+): Promise<unknown[][]> {
+  const results = await db.batch(stmts)
+  return results.map((result) => result.results)
+}
+
+function participantsSelect(db: SqlDatabase, groupId: string): SqlStatement {
+  return db
+    .prepare(
+      'SELECT * FROM participants WHERE group_id = ? ORDER BY sort_order ASC, name ASC',
+    )
+    .bind(groupId)
+}
+
 async function loadGroup(
   db: SqlDatabase,
   id: string,
 ): Promise<GroupDocument | null> {
-  const group = await db
-    .prepare('SELECT * FROM groups WHERE id = ?')
-    .bind(id)
-    .first<GroupRow>()
+  // One batch is one D1 query; Workers Free allows 50 per request.
+  const [groupRows, participantRows, expenseRows, activityRows] =
+    await batchRows(db, [
+      db.prepare('SELECT * FROM groups WHERE id = ?').bind(id),
+      participantsSelect(db, id),
+      db
+        .prepare(
+          'SELECT * FROM expenses WHERE group_id = ? ORDER BY expense_date DESC, created_at DESC',
+        )
+        .bind(id),
+      activitiesSelect(db, id),
+    ])
+  const group = (groupRows as GroupRow[])[0]
   if (!group) return null
 
-  const { results: participantRows } = await db
-    .prepare(
-      'SELECT * FROM participants WHERE group_id = ? ORDER BY sort_order ASC, name ASC',
-    )
-    .bind(id)
-    .all<ParticipantRow>()
-
-  const { results: expenseRows } = await db
-    .prepare(
-      'SELECT * FROM expenses WHERE group_id = ? ORDER BY expense_date DESC, created_at DESC',
-    )
-    .bind(id)
-    .all<ExpenseRow>()
-
-  const expenses = await hydrateExpenses(db, expenseRows)
-
-  const activities = await listActivityRows(db, id)
+  const expenses = await hydrateExpenses(db, expenseRows as ExpenseRow[])
+  const activities = (activityRows as ActivityRow[]).map(rowToActivity)
 
   return {
     id: group.id,
@@ -135,7 +146,7 @@ async function loadGroup(
     lastActivityAt: group.last_activity_at,
     lastSeenAt: group.last_seen_at,
     deletedAt: group.deleted_at,
-    participants: participantRows.map(rowToParticipant),
+    participants: (participantRows as ParticipantRow[]).map(rowToParticipant),
     expenses,
     activities,
   }
@@ -158,23 +169,47 @@ function groupMetaBinds(group: GroupDocument) {
   ]
 }
 
-function participantUpsert(
+/** D1 allows at most 100 bound parameters per statement. */
+const D1_MAX_BOUND_PARAMETERS = 100
+
+/**
+ * Multi-row inserts: as many rows per statement as the parameter limit
+ * allows. A batch is one D1 query however many statements it holds, but
+ * fewer statements keep a large write small and fast.
+ */
+function rowInserts(
+  db: SqlDatabase,
+  sqlBeforeValues: string,
+  rows: unknown[][],
+  sqlAfterValues = '',
+): SqlStatement[] {
+  if (rows.length === 0) return []
+  const width = rows[0].length
+  const size = Math.max(1, Math.floor(D1_MAX_BOUND_PARAMETERS / width))
+  const tuple = `(${Array(width).fill('?').join(', ')})`
+  const stmts: SqlStatement[] = []
+  for (let i = 0; i < rows.length; i += size) {
+    const chunk = rows.slice(i, i + size)
+    stmts.push(
+      db
+        .prepare(
+          `${sqlBeforeValues} VALUES ${chunk.map(() => tuple).join(', ')} ${sqlAfterValues}`,
+        )
+        .bind(...chunk.flat()),
+    )
+  }
+  return stmts
+}
+
+function participantUpserts(
   db: SqlDatabase,
   groupId: string,
-  participant: GroupDocument['participants'][number],
-  index: number,
-): SqlStatement {
-  return db
-    .prepare(
-      `INSERT INTO participants (id, group_id, name, sort_order, payment_methods)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(id) DO UPDATE SET
-         name = excluded.name,
-         sort_order = excluded.sort_order,
-         payment_methods = excluded.payment_methods
-       WHERE participants.group_id = excluded.group_id`,
-    )
-    .bind(
+  participants: GroupDocument['participants'],
+): SqlStatement[] {
+  return rowInserts(
+    db,
+    'INSERT INTO participants (id, group_id, name, sort_order, payment_methods)',
+    participants.map((participant, index) => [
       participant.id,
       groupId,
       participant.name,
@@ -182,7 +217,13 @@ function participantUpsert(
       participant.paymentMethods?.length
         ? JSON.stringify(participant.paymentMethods)
         : null,
-    )
+    ]),
+    `ON CONFLICT(id) DO UPDATE SET
+       name = excluded.name,
+       sort_order = excluded.sort_order,
+       payment_methods = excluded.payment_methods
+     WHERE participants.group_id = excluded.group_id`,
+  )
 }
 
 /** Lowercased in JS: SQLite LOWER() only folds ASCII, so Ä would never match ä. */
@@ -191,12 +232,18 @@ export function expenseSearchText(title: string, notes: string | null): string {
 ${notes ?? ''}`.toLowerCase()
 }
 
+/**
+ * Rows of all `expenses`, table by table: expense rows first, since the
+ * child rows reference them. An upsert expects the old child rows to be gone
+ * already (expenseChildDeletes).
+ */
 function expenseInserts(
   db: SqlDatabase,
   groupId: string,
-  expense: GroupDocument['expenses'][number],
+  expenses: GroupDocument['expenses'],
   mode: 'insert' | 'upsert' = 'upsert',
 ): SqlStatement[] {
+  if (expenses.length === 0) return []
   // A plain insert lets the primary key reject an id that already exists in
   // any group. Upserts never move a row to another group.
   const onConflict =
@@ -220,18 +267,58 @@ function expenseInserts(
           recurrence_interval = excluded.recurrence_interval,
           recurrence_end_date = excluded.recurrence_end_date
          WHERE expenses.group_id = excluded.group_id`
-  const stmts: SqlStatement[] = [
-    db
-      .prepare(
-        `INSERT INTO expenses (
-          id, group_id, expense_date, title, category_id, amount,
-          original_amount, original_currency, conversion_rate, is_reimbursement,
-          split_mode, created_at, notes, recurrence_rule, search_text,
-          recurring_series_id, recurrence_interval, recurrence_end_date
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ${onConflict}`,
-      )
-      .bind(
+  const paidByRows: unknown[][] = []
+  const paidForRows: unknown[][] = []
+  const documentRows: unknown[][] = []
+  const linkRows: unknown[][] = []
+  const tagStmts: SqlStatement[] = []
+  for (const expense of expenses) {
+    for (const paidBy of getExpensePaidBy(expense)) {
+      paidByRows.push([expense.id, paidBy.participantId, paidBy.amount])
+    }
+    const owed = new Map(
+      expenseOwedAmounts(expense).map((row) => [row.participantId, row.owed]),
+    )
+    for (const paidFor of expense.paidFor ?? []) {
+      paidForRows.push([
+        expense.id,
+        paidFor.participantId,
+        paidFor.shares,
+        owed.get(paidFor.participantId) ?? 0,
+      ])
+    }
+    for (const document of expense.documents) {
+      documentRows.push([
+        document.id,
+        expense.id,
+        document.url,
+        document.width,
+        document.height,
+      ])
+    }
+    if (expense.recurringExpenseLink) {
+      const link = expense.recurringExpenseLink
+      linkRows.push([
+        link.id,
+        groupId,
+        expense.id,
+        link.nextExpenseCreatedAt,
+        link.nextExpenseDate,
+        link.anchorDay,
+      ])
+    }
+    tagStmts.push(...expenseTagInserts(db, groupId, expense))
+  }
+  return [
+    ...rowInserts(
+      db,
+      `INSERT INTO expenses (
+        id, group_id, expense_date, title, category_id, amount,
+        original_amount, original_currency, conversion_rate, is_reimbursement,
+        split_mode, created_at, notes, recurrence_rule, search_text,
+        recurring_series_id, recurrence_interval, recurrence_end_date
+      )`,
+      expenses.map((expense) => [
         expense.id,
         groupId,
         expense.expenseDate,
@@ -250,76 +337,39 @@ function expenseInserts(
         expense.recurringSeriesId ?? null,
         expense.recurrenceInterval ?? 1,
         expense.recurrenceEndDate ?? null,
-      ),
+      ]),
+      onConflict,
+    ),
+    ...rowInserts(
+      db,
+      'INSERT INTO expense_paid_by (expense_id, participant_id, amount)',
+      paidByRows,
+    ),
+    ...rowInserts(
+      db,
+      'INSERT INTO expense_paid_for (expense_id, participant_id, shares, owed)',
+      paidForRows,
+    ),
+    ...rowInserts(
+      db,
+      'INSERT INTO expense_documents (id, expense_id, url, width, height)',
+      documentRows,
+    ),
+    ...rowInserts(
+      db,
+      `INSERT INTO recurring_expense_links (
+        id, group_id, current_frame_expense_id, next_expense_created_at, next_expense_date, anchor_day
+      )`,
+      linkRows,
+      `ON CONFLICT(id) DO UPDATE SET
+        group_id = excluded.group_id,
+        current_frame_expense_id = excluded.current_frame_expense_id,
+        next_expense_created_at = excluded.next_expense_created_at,
+        next_expense_date = excluded.next_expense_date,
+        anchor_day = excluded.anchor_day`,
+    ),
+    ...tagStmts,
   ]
-  for (const paidBy of getExpensePaidBy(expense)) {
-    stmts.push(
-      db
-        .prepare(
-          'INSERT INTO expense_paid_by (expense_id, participant_id, amount) VALUES (?, ?, ?)',
-        )
-        .bind(expense.id, paidBy.participantId, paidBy.amount),
-    )
-  }
-  const owed = new Map(
-    expenseOwedAmounts(expense).map((row) => [row.participantId, row.owed]),
-  )
-  for (const paidFor of expense.paidFor ?? []) {
-    stmts.push(
-      db
-        .prepare(
-          'INSERT INTO expense_paid_for (expense_id, participant_id, shares, owed) VALUES (?, ?, ?, ?)',
-        )
-        .bind(
-          expense.id,
-          paidFor.participantId,
-          paidFor.shares,
-          owed.get(paidFor.participantId) ?? 0,
-        ),
-    )
-  }
-  for (const document of expense.documents) {
-    stmts.push(
-      db
-        .prepare(
-          'INSERT INTO expense_documents (id, expense_id, url, width, height) VALUES (?, ?, ?, ?, ?)',
-        )
-        .bind(
-          document.id,
-          expense.id,
-          document.url,
-          document.width,
-          document.height,
-        ),
-    )
-  }
-  if (expense.recurringExpenseLink) {
-    const link = expense.recurringExpenseLink
-    stmts.push(
-      db
-        .prepare(
-          `INSERT INTO recurring_expense_links (
-            id, group_id, current_frame_expense_id, next_expense_created_at, next_expense_date, anchor_day
-          ) VALUES (?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-            group_id = excluded.group_id,
-            current_frame_expense_id = excluded.current_frame_expense_id,
-            next_expense_created_at = excluded.next_expense_created_at,
-            next_expense_date = excluded.next_expense_date,
-            anchor_day = excluded.anchor_day`,
-        )
-        .bind(
-          link.id,
-          groupId,
-          expense.id,
-          link.nextExpenseCreatedAt,
-          link.nextExpenseDate,
-          link.anchorDay,
-        ),
-    )
-  }
-  stmts.push(...expenseTagInserts(db, groupId, expense))
-  return stmts
 }
 
 /**
@@ -365,17 +415,16 @@ function expenseTagInserts(
   return stmts
 }
 
-function activityInsert(
+function activityInserts(
   db: SqlDatabase,
-  activity: GroupDocument['activities'][number],
-): SqlStatement {
-  return db
-    .prepare(
-      `INSERT INTO activities (
-        id, group_id, time, activity_type, participant_id, expense_id, data
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .bind(
+  activities: GroupDocument['activities'],
+): SqlStatement[] {
+  return rowInserts(
+    db,
+    `INSERT INTO activities (
+      id, group_id, time, activity_type, participant_id, expense_id, data
+    )`,
+    activities.map((activity) => [
       activity.id,
       activity.groupId,
       activity.time,
@@ -383,30 +432,8 @@ function activityInsert(
       activity.participantId,
       activity.expenseId,
       activity.data,
-    )
-}
-
-function expenseChildDeletes(
-  db: SqlDatabase,
-  expenseId: string,
-): SqlStatement[] {
-  return [
-    db
-      .prepare('DELETE FROM expense_documents WHERE expense_id = ?')
-      .bind(expenseId),
-    db.prepare('DELETE FROM expense_tags WHERE expense_id = ?').bind(expenseId),
-    db
-      .prepare(
-        'DELETE FROM recurring_expense_links WHERE current_frame_expense_id = ?',
-      )
-      .bind(expenseId),
-    db
-      .prepare('DELETE FROM expense_paid_by WHERE expense_id = ?')
-      .bind(expenseId),
-    db
-      .prepare('DELETE FROM expense_paid_for WHERE expense_id = ?')
-      .bind(expenseId),
-  ]
+    ]),
+  )
 }
 
 function inDeletes(
@@ -415,7 +442,7 @@ function inDeletes(
   ids: string[],
 ): SqlStatement[] {
   const stmts: SqlStatement[] = []
-  const size = 80
+  const size = D1_MAX_BOUND_PARAMETERS
   for (let i = 0; i < ids.length; i += size) {
     const chunk = ids.slice(i, i + size)
     const placeholders = chunk.map(() => '?').join(',')
@@ -424,18 +451,53 @@ function inDeletes(
   return stmts
 }
 
+/** Child rows of the expenses; `expenseDeletes` also removes the expenses. */
+function expenseChildDeletes(
+  db: SqlDatabase,
+  expenseIds: string[],
+): SqlStatement[] {
+  return [
+    ...inDeletes(
+      db,
+      'DELETE FROM expense_documents WHERE expense_id IN',
+      expenseIds,
+    ),
+    ...inDeletes(
+      db,
+      'DELETE FROM expense_tags WHERE expense_id IN',
+      expenseIds,
+    ),
+    ...inDeletes(
+      db,
+      'DELETE FROM recurring_expense_links WHERE current_frame_expense_id IN',
+      expenseIds,
+    ),
+    ...inDeletes(
+      db,
+      'DELETE FROM expense_paid_by WHERE expense_id IN',
+      expenseIds,
+    ),
+    ...inDeletes(
+      db,
+      'DELETE FROM expense_paid_for WHERE expense_id IN',
+      expenseIds,
+    ),
+  ]
+}
+
+function expenseDeletes(db: SqlDatabase, expenseIds: string[]): SqlStatement[] {
+  return [
+    ...expenseChildDeletes(db, expenseIds),
+    ...inDeletes(db, 'DELETE FROM expenses WHERE id IN', expenseIds),
+  ]
+}
+
 function childInserts(db: SqlDatabase, group: GroupDocument): SqlStatement[] {
-  const stmts: SqlStatement[] = []
-  group.participants.forEach((participant, index) => {
-    stmts.push(participantUpsert(db, group.id, participant, index))
-  })
-  for (const expense of group.expenses) {
-    stmts.push(...expenseInserts(db, group.id, expense, 'insert'))
-  }
-  for (const activity of group.activities) {
-    stmts.push(activityInsert(db, activity))
-  }
-  return stmts
+  return [
+    ...participantUpserts(db, group.id, group.participants),
+    ...expenseInserts(db, group.id, group.expenses, 'insert'),
+    ...activityInserts(db, group.activities),
+  ]
 }
 
 function childPatchStatements(
@@ -446,74 +508,33 @@ function childPatchStatements(
   const patch = diffGroupChildren(previous, group)
   const stmts: SqlStatement[] = []
 
-  if (patch.deleteExpenseIds.length > 0) {
-    stmts.push(
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_documents WHERE expense_id IN',
-        patch.deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_tags WHERE expense_id IN',
-        patch.deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM recurring_expense_links WHERE current_frame_expense_id IN',
-        patch.deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_paid_by WHERE expense_id IN',
-        patch.deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_paid_for WHERE expense_id IN',
-        patch.deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expenses WHERE id IN',
-        patch.deleteExpenseIds,
-      ),
-    )
-  }
+  stmts.push(...expenseDeletes(db, patch.deleteExpenseIds))
 
   if (patch.replaceParticipants) {
-    patch.participants.forEach((participant, index) => {
-      stmts.push(participantUpsert(db, group.id, participant, index))
-    })
+    stmts.push(...participantUpserts(db, group.id, patch.participants))
   }
 
-  for (const expense of patch.upsertExpenses) {
-    stmts.push(...expenseChildDeletes(db, expense.id))
-    stmts.push(...expenseInserts(db, group.id, expense))
-  }
+  stmts.push(
+    ...expenseChildDeletes(
+      db,
+      patch.upsertExpenses.map((expense) => expense.id),
+    ),
+    ...expenseInserts(db, group.id, patch.upsertExpenses),
+  )
 
-  if (patch.deleteParticipantIds.length > 0) {
-    stmts.push(
-      ...inDeletes(
-        db,
-        'DELETE FROM participants WHERE id IN',
-        patch.deleteParticipantIds,
-      ),
-    )
-  }
-
-  if (patch.deleteActivityIds.length > 0) {
-    stmts.push(
-      ...inDeletes(
-        db,
-        'DELETE FROM activities WHERE id IN',
-        patch.deleteActivityIds,
-      ),
-    )
-  }
-  for (const activity of patch.insertActivities) {
-    stmts.push(activityInsert(db, activity))
-  }
+  stmts.push(
+    ...inDeletes(
+      db,
+      'DELETE FROM participants WHERE id IN',
+      patch.deleteParticipantIds,
+    ),
+    ...inDeletes(
+      db,
+      'DELETE FROM activities WHERE id IN',
+      patch.deleteActivityIds,
+    ),
+    ...activityInserts(db, patch.insertActivities),
+  )
 
   return stmts
 }
@@ -523,49 +544,17 @@ function expenseMutationStatements(
   groupId: string,
   mutation: GroupExpenseMutation,
 ): SqlStatement[] {
-  const stmts: SqlStatement[] = []
-  const deleteExpenseIds = mutation.deleteExpenseIds ?? []
-  if (deleteExpenseIds.length > 0) {
-    stmts.push(
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_documents WHERE expense_id IN',
-        deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_tags WHERE expense_id IN',
-        deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM recurring_expense_links WHERE current_frame_expense_id IN',
-        deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_paid_by WHERE expense_id IN',
-        deleteExpenseIds,
-      ),
-      ...inDeletes(
-        db,
-        'DELETE FROM expense_paid_for WHERE expense_id IN',
-        deleteExpenseIds,
-      ),
-      ...inDeletes(db, 'DELETE FROM expenses WHERE id IN', deleteExpenseIds),
-    )
-  }
-  for (const expense of mutation.insertExpenses ?? []) {
-    stmts.push(...expenseInserts(db, groupId, expense, 'insert'))
-  }
-  for (const expense of mutation.upsertExpenses ?? []) {
-    stmts.push(...expenseChildDeletes(db, expense.id))
-    stmts.push(...expenseInserts(db, groupId, expense))
-  }
-  for (const activity of mutation.insertActivities ?? []) {
-    stmts.push(activityInsert(db, activity))
-  }
-  return stmts
+  const upsertExpenses = mutation.upsertExpenses ?? []
+  return [
+    ...expenseDeletes(db, mutation.deleteExpenseIds ?? []),
+    ...expenseInserts(db, groupId, mutation.insertExpenses ?? [], 'insert'),
+    ...expenseChildDeletes(
+      db,
+      upsertExpenses.map((expense) => expense.id),
+    ),
+    ...expenseInserts(db, groupId, upsertExpenses),
+    ...activityInserts(db, mutation.insertActivities ?? []),
+  ]
 }
 
 function childDeletes(db: SqlDatabase, groupId: string): SqlStatement[] {
@@ -640,7 +629,74 @@ function balanceRefresh(db: SqlDatabase, groupId: string): SqlStatement[] {
   ]
 }
 
-const CREATE_BATCH_SIZE = 40
+// The error of the guard statements below: version_conflict.stale is NOT
+// NULL (migration 0009) and nothing else writes to that table, so no other
+// failed constraint can carry this text.
+const VERSION_CONFLICT_ERROR =
+  'NOT NULL constraint failed: version_conflict.stale'
+
+/**
+ * Goes directly after the UPDATE that claims the group version. D1 has no
+ * interactive transaction, so the check cannot happen between statements in
+ * JS: when the claim matched no row, this insert fails and D1 rolls back the
+ * whole batch.
+ */
+function claimGuard(db: SqlDatabase): SqlStatement {
+  return db.prepare(
+    'INSERT INTO version_conflict (stale) SELECT NULL WHERE changes() = 0',
+  )
+}
+
+/** The same check for a write that reads the version without bumping it. */
+function versionGuard(
+  db: SqlDatabase,
+  groupId: string,
+  expectedVersion: number,
+): SqlStatement {
+  return db
+    .prepare(
+      `INSERT INTO version_conflict (stale) SELECT NULL WHERE NOT EXISTS (
+         SELECT 1 FROM groups WHERE id = ? AND version = ?
+       )`,
+    )
+    .bind(groupId, expectedVersion)
+}
+
+function isVersionConflict(error: unknown): boolean {
+  // D1 puts the SQLite message in `message`; some runtimes keep it in `cause`.
+  let current = error
+  for (let depth = 0; depth < 4 && current; depth++) {
+    const { message, cause } = current as { message?: unknown; cause?: unknown }
+    if (
+      typeof message === 'string' &&
+      message.includes(VERSION_CONFLICT_ERROR)
+    ) {
+      return true
+    }
+    current = cause
+  }
+  return false
+}
+
+/**
+ * Run a guarded write as ONE batch, so it is one transaction. Never split
+ * it: a second batch could commit half an expense after a lost claim.
+ */
+async function guardedBatch(
+  db: SqlDatabase,
+  stmts: SqlStatement[],
+): Promise<WriteResult> {
+  try {
+    await db.batch(stmts)
+  } catch (error) {
+    if (isVersionConflict(error)) return 'conflict'
+    throw error
+  }
+  return 'ok'
+}
+
+/** Statements per batch for writes that may span batches (large creates). */
+const CREATE_BATCH_SIZE = 100
 
 async function runChunks(db: SqlDatabase, stmts: SqlStatement[]) {
   const size = CREATE_BATCH_SIZE
@@ -648,9 +704,6 @@ async function runChunks(db: SqlDatabase, stmts: SqlStatement[]) {
     await db.batch(stmts.slice(i, i + size))
   }
 }
-
-/** D1 allows at most 100 bound parameters per statement. */
-const D1_MAX_BOUND_PARAMETERS = 100
 
 type ActivityRow = {
   id: string
@@ -662,6 +715,26 @@ type ActivityRow = {
   data: string | null
 }
 
+function idInSelects(
+  db: SqlDatabase,
+  sqlBeforeIn: string,
+  ids: string[],
+  extraBinds: unknown[] = [],
+): SqlStatement[] {
+  const chunkSize = Math.max(1, D1_MAX_BOUND_PARAMETERS - extraBinds.length)
+  const stmts: SqlStatement[] = []
+  for (let i = 0; i < ids.length; i += chunkSize) {
+    const chunk = ids.slice(i, i + chunkSize)
+    const placeholders = chunk.map(() => '?').join(',')
+    stmts.push(
+      db
+        .prepare(`${sqlBeforeIn} (${placeholders})`)
+        .bind(...extraBinds, ...chunk),
+    )
+  }
+  return stmts
+}
+
 async function selectWhereIdIn<T>(
   db: SqlDatabase,
   sqlBeforeIn: string,
@@ -669,18 +742,11 @@ async function selectWhereIdIn<T>(
   extraBinds: unknown[] = [],
 ): Promise<T[]> {
   if (ids.length === 0) return []
-  const chunkSize = Math.max(1, D1_MAX_BOUND_PARAMETERS - extraBinds.length)
-  const out: T[] = []
-  for (let i = 0; i < ids.length; i += chunkSize) {
-    const chunk = ids.slice(i, i + chunkSize)
-    const placeholders = chunk.map(() => '?').join(',')
-    const { results } = await db
-      .prepare(`${sqlBeforeIn} (${placeholders})`)
-      .bind(...extraBinds, ...chunk)
-      .all<T>()
-    out.push(...results)
-  }
-  return out
+  const rows = await batchRows(
+    db,
+    idInSelects(db, sqlBeforeIn, ids, extraBinds),
+  )
+  return rows.flat() as T[]
 }
 
 function rowToExpense(
@@ -723,6 +789,15 @@ type ExpenseHydrate = {
   recurring?: boolean
 }
 
+type RecurringLinkRow = {
+  id: string
+  group_id: string
+  current_frame_expense_id: string
+  next_expense_created_at: string | null
+  next_expense_date: string
+  anchor_day: number | null
+}
+
 async function hydrateExpenses(
   db: SqlDatabase,
   expenseRows: ExpenseRow[],
@@ -737,16 +812,59 @@ async function hydrateExpenses(
   const expenseIds = expenseRows.map((row) => row.id)
   if (expenseIds.length === 0) return []
 
-  const paidByRows = await selectWhereIdIn<{
+  const groupIds: string[] = []
+  for (const row of expenseRows) {
+    if (!groupIds.includes(row.group_id)) groupIds.push(row.group_id)
+  }
+
+  // All child reads go in one batch, so a page of expenses costs one D1
+  // query, not one per table and per 100 ids.
+  const selects = {
+    paidBy: idInSelects(
+      db,
+      'SELECT expense_id, participant_id, amount FROM expense_paid_by WHERE expense_id IN',
+      expenseIds,
+    ),
+    paidFor: idInSelects(
+      db,
+      'SELECT expense_id, participant_id, shares FROM expense_paid_for WHERE expense_id IN',
+      expenseIds,
+    ),
+    documents: includeDocuments
+      ? idInSelects(
+          db,
+          'SELECT id, expense_id, url, width, height FROM expense_documents WHERE expense_id IN',
+          expenseIds,
+        )
+      : [],
+    recurring: includeRecurring
+      ? groupIds.map((groupId) =>
+          db
+            .prepare('SELECT * FROM recurring_expense_links WHERE group_id = ?')
+            .bind(groupId),
+        )
+      : [],
+    tags: idInSelects(
+      db,
+      `SELECT et.expense_id, t.id, t.name FROM expense_tags et
+       INNER JOIN tags t ON t.id = et.tag_id
+       WHERE et.expense_id IN`,
+      expenseIds,
+    ),
+  }
+  const results = await batchRows(db, Object.values(selects).flat())
+  let offset = 0
+  const rowsOf = <T>(stmts: SqlStatement[]): T[] => {
+    const rows = results.slice(offset, offset + stmts.length).flat()
+    offset += stmts.length
+    return rows as T[]
+  }
+
+  for (const row of rowsOf<{
     expense_id: string
     participant_id: string
     amount: number
-  }>(
-    db,
-    'SELECT expense_id, participant_id, amount FROM expense_paid_by WHERE expense_id IN',
-    expenseIds,
-  )
-  for (const row of paidByRows) {
+  }>(selects.paidBy)) {
     const list = paidByByExpense.get(row.expense_id) ?? []
     list.push({
       expenseId: row.expense_id,
@@ -756,16 +874,11 @@ async function hydrateExpenses(
     paidByByExpense.set(row.expense_id, list)
   }
 
-  const paidForRows = await selectWhereIdIn<{
+  for (const row of rowsOf<{
     expense_id: string
     participant_id: string
     shares: number
-  }>(
-    db,
-    'SELECT expense_id, participant_id, shares FROM expense_paid_for WHERE expense_id IN',
-    expenseIds,
-  )
-  for (const row of paidForRows) {
+  }>(selects.paidFor)) {
     const list = paidForByExpense.get(row.expense_id) ?? []
     list.push({
       expenseId: row.expense_id,
@@ -775,74 +888,41 @@ async function hydrateExpenses(
     paidForByExpense.set(row.expense_id, list)
   }
 
-  if (includeDocuments) {
-    const documentRows = await selectWhereIdIn<{
-      id: string
-      expense_id: string
-      url: string
-      width: number
-      height: number
-    }>(
-      db,
-      'SELECT id, expense_id, url, width, height FROM expense_documents WHERE expense_id IN',
-      expenseIds,
-    )
-    for (const row of documentRows) {
-      const list = documentsByExpense.get(row.expense_id) ?? []
-      list.push({
-        id: row.id,
-        expenseId: row.expense_id,
-        url: row.url,
-        width: row.width,
-        height: row.height,
-      })
-      documentsByExpense.set(row.expense_id, list)
-    }
+  for (const row of rowsOf<{
+    id: string
+    expense_id: string
+    url: string
+    width: number
+    height: number
+  }>(selects.documents)) {
+    const list = documentsByExpense.get(row.expense_id) ?? []
+    list.push({
+      id: row.id,
+      expenseId: row.expense_id,
+      url: row.url,
+      width: row.width,
+      height: row.height,
+    })
+    documentsByExpense.set(row.expense_id, list)
   }
 
-  if (includeRecurring) {
-    const groupIds: string[] = []
-    for (const row of expenseRows) {
-      if (!groupIds.includes(row.group_id)) groupIds.push(row.group_id)
-    }
-    for (const groupId of groupIds) {
-      const { results: recurringRows } = await db
-        .prepare('SELECT * FROM recurring_expense_links WHERE group_id = ?')
-        .bind(groupId)
-        .all<{
-          id: string
-          group_id: string
-          current_frame_expense_id: string
-          next_expense_created_at: string | null
-          next_expense_date: string
-          anchor_day: number | null
-        }>()
-      for (const row of recurringRows) {
-        recurringByExpense.set(row.current_frame_expense_id, {
-          id: row.id,
-          groupId: row.group_id,
-          currentFrameExpenseId: row.current_frame_expense_id,
-          nextExpenseCreatedAt: row.next_expense_created_at,
-          nextExpenseDate: row.next_expense_date,
-          anchorDay: row.anchor_day,
-        })
-      }
-    }
+  for (const row of rowsOf<RecurringLinkRow>(selects.recurring)) {
+    recurringByExpense.set(row.current_frame_expense_id, {
+      id: row.id,
+      groupId: row.group_id,
+      currentFrameExpenseId: row.current_frame_expense_id,
+      nextExpenseCreatedAt: row.next_expense_created_at,
+      nextExpenseDate: row.next_expense_date,
+      anchorDay: row.anchor_day,
+    })
   }
 
   const tagsByExpense = new Map<string, ExpenseTag[]>()
-  const tagRows = await selectWhereIdIn<{
+  for (const row of rowsOf<{
     expense_id: string
     id: string
     name: string
-  }>(
-    db,
-    `SELECT et.expense_id, t.id, t.name FROM expense_tags et
-     INNER JOIN tags t ON t.id = et.tag_id
-     WHERE et.expense_id IN`,
-    expenseIds,
-  )
-  for (const row of tagRows) {
+  }>(selects.tags)) {
     const list = tagsByExpense.get(row.expense_id) ?? []
     list.push({ id: row.id, name: row.name })
     tagsByExpense.set(row.expense_id, list)
@@ -863,11 +943,11 @@ async function hydrateExpenses(
   )
 }
 
-async function listActivityRows(
+function activitiesSelect(
   db: SqlDatabase,
   groupId: string,
   options?: ActivityListOptions,
-): Promise<Activity[]> {
+): SqlStatement {
   const binds: unknown[] = [groupId]
   let sql = 'SELECT * FROM activities WHERE group_id = ?'
   if (options?.after) {
@@ -879,11 +959,11 @@ async function listActivityRows(
     sql += ' LIMIT ?'
     binds.push(options.length)
   }
-  const { results } = await db
-    .prepare(sql)
-    .bind(...binds)
-    .all<ActivityRow>()
-  return results.map((row) => ({
+  return db.prepare(sql).bind(...binds)
+}
+
+function rowToActivity(row: ActivityRow): Activity {
+  return {
     id: row.id,
     groupId: row.group_id,
     time: row.time,
@@ -891,24 +971,19 @@ async function listActivityRows(
     participantId: row.participant_id,
     expenseId: row.expense_id,
     data: row.data,
-  }))
+  }
 }
 
 async function loadMeta(
   db: SqlDatabase,
   id: string,
 ): Promise<GroupMeta | null> {
-  const group = await db
-    .prepare('SELECT * FROM groups WHERE id = ?')
-    .bind(id)
-    .first<GroupRow>()
+  const [groupRows, participantRows] = await batchRows(db, [
+    db.prepare('SELECT * FROM groups WHERE id = ?').bind(id),
+    participantsSelect(db, id),
+  ])
+  const group = (groupRows as GroupRow[])[0]
   if (!group) return null
-  const { results: participantRows } = await db
-    .prepare(
-      'SELECT * FROM participants WHERE group_id = ? ORDER BY sort_order ASC, name ASC',
-    )
-    .bind(id)
-    .all<ParticipantRow>()
   return {
     id: group.id,
     name: group.name,
@@ -924,7 +999,7 @@ async function loadMeta(
     lastActivityAt: group.last_activity_at,
     lastSeenAt: group.last_seen_at,
     deletedAt: group.deleted_at,
-    participants: participantRows.map(rowToParticipant),
+    participants: (participantRows as ParticipantRow[]).map(rowToParticipant),
   }
 }
 
@@ -981,11 +1056,11 @@ function expenseTagFilterClause(
   return { sql: `(${parts.join(' OR ')})`, binds }
 }
 
-async function selectExpenseRows(
+function expensesSelect(
   db: SqlDatabase,
   groupId: string,
   options?: ExpenseListOptions,
-): Promise<ExpenseRow[]> {
+): SqlStatement {
   const filter = options?.filter?.trim()
   const clauses = ['group_id = ?']
   const binds: unknown[] = [groupId]
@@ -1011,35 +1086,43 @@ async function selectExpenseRows(
     sql += ' LIMIT ?'
     binds.push(options.length)
   }
-  const { results } = await db
-    .prepare(sql)
-    .bind(...binds)
-    .all<ExpenseRow>()
-  return results
+  return db.prepare(sql).bind(...binds)
+}
+
+function activeGroupSelect(db: SqlDatabase, groupId: string): SqlStatement {
+  return db
+    .prepare('SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL')
+    .bind(groupId)
 }
 
 async function activeGroupId(
   db: SqlDatabase,
   groupId: string,
 ): Promise<boolean> {
-  const row = await db
-    .prepare('SELECT id FROM groups WHERE id = ? AND deleted_at IS NULL')
-    .bind(groupId)
-    .first<{ id: string }>()
+  const row = await activeGroupSelect(db, groupId).first<{ id: string }>()
   return Boolean(row)
+}
+
+/**
+ * Rows of `select` for a live group, [] for a missing or deleted one. The
+ * group check rides in the same batch, so it costs no D1 query of its own.
+ */
+async function activeGroupRows<T>(
+  db: SqlDatabase,
+  groupId: string,
+  select: SqlStatement,
+): Promise<T[]> {
+  const [active, rows] = await batchRows(db, [
+    activeGroupSelect(db, groupId),
+    select,
+  ])
+  return active.length > 0 ? (rows as T[]) : []
 }
 
 // A finished series keeps its open link (a later end date resumes it).
 // Without this check it would count as due on every read, forever.
 const NOT_PAST_RECURRENCE_END_SQL = `(e.recurrence_end_date IS NULL
   OR substr(r.next_expense_date, 1, 10) <= e.recurrence_end_date)`
-
-class VersionConflict extends Error {
-  constructor() {
-    super('version conflict')
-    this.name = 'VersionConflict'
-  }
-}
 
 export const d1Repository: GroupRepository = {
   async get(id) {
@@ -1085,8 +1168,11 @@ export const d1Repository: GroupRepository = {
 
   async listExpenses(groupId, options) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return []
-    const rows = await selectExpenseRows(db, groupId, options)
+    const rows = await activeGroupRows<ExpenseRow>(
+      db,
+      groupId,
+      expensesSelect(db, groupId, options),
+    )
     return hydrateExpenses(db, rows, {
       documents: options?.documents,
       recurring: options?.recurring,
@@ -1107,39 +1193,44 @@ export const d1Repository: GroupRepository = {
 
   async countExpenses(groupId, filter) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return 0
     const trimmed = filter?.trim()
-    if (trimmed) {
-      const search = expenseSearchClause(trimmed)
-      const row = await db
-        .prepare(
-          `SELECT COUNT(*) AS n FROM expenses
-           WHERE group_id = ? AND ${search.sql}`,
-        )
-        .bind(groupId, ...search.binds)
-        .first<{ n: number }>()
-      return row?.n ?? 0
-    }
-    const row = await db
-      .prepare('SELECT COUNT(*) AS n FROM expenses WHERE group_id = ?')
-      .bind(groupId)
-      .first<{ n: number }>()
+    const search = trimmed ? expenseSearchClause(trimmed) : null
+    const [row] = await activeGroupRows<{ n: number }>(
+      db,
+      groupId,
+      search
+        ? db
+            .prepare(
+              `SELECT COUNT(*) AS n FROM expenses
+               WHERE group_id = ? AND ${search.sql}`,
+            )
+            .bind(groupId, ...search.binds)
+        : db
+            .prepare('SELECT COUNT(*) AS n FROM expenses WHERE group_id = ?')
+            .bind(groupId),
+    )
     return row?.n ?? 0
   },
 
   async listActivities(groupId, options) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return []
-    return listActivityRows(db, groupId, options)
+    const rows = await activeGroupRows<ActivityRow>(
+      db,
+      groupId,
+      activitiesSelect(db, groupId, options),
+    )
+    return rows.map(rowToActivity)
   },
 
   async getExpense(groupId, expenseId) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return null
-    const row = await db
-      .prepare('SELECT * FROM expenses WHERE group_id = ? AND id = ?')
-      .bind(groupId, expenseId)
-      .first<ExpenseRow>()
+    const [row] = await activeGroupRows<ExpenseRow>(
+      db,
+      groupId,
+      db
+        .prepare('SELECT * FROM expenses WHERE group_id = ? AND id = ?')
+        .bind(groupId, expenseId),
+    )
     if (!row) return null
     const [expense] = await hydrateExpenses(db, [row])
     return expense ?? null
@@ -1156,43 +1247,51 @@ export const d1Repository: GroupRepository = {
 
   async listExpenseParticipantIds(groupId) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return []
-    const { results } = await db
-      .prepare(
-        `SELECT participant_id FROM expense_paid_by
-         WHERE expense_id IN (SELECT id FROM expenses WHERE group_id = ?)
-         UNION
-         SELECT participant_id FROM expense_paid_for
-         WHERE expense_id IN (SELECT id FROM expenses WHERE group_id = ?)`,
-      )
-      .bind(groupId, groupId)
-      .all<{ participant_id: string }>()
+    const results = await activeGroupRows<{ participant_id: string }>(
+      db,
+      groupId,
+      db
+        .prepare(
+          `SELECT participant_id FROM expense_paid_by
+           WHERE expense_id IN (SELECT id FROM expenses WHERE group_id = ?)
+           UNION
+           SELECT participant_id FROM expense_paid_for
+           WHERE expense_id IN (SELECT id FROM expenses WHERE group_id = ?)`,
+        )
+        .bind(groupId, groupId),
+    )
     return results.map((row) => row.participant_id)
   },
 
   async listActiveRecurring(groupId) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return []
-    const { results } = await db
-      .prepare(
-        `SELECT e.amount, e.recurrence_rule, e.recurrence_interval, e.is_reimbursement
-         FROM expenses e
-         INNER JOIN recurring_expense_links r
-           ON r.current_frame_expense_id = e.id
-         WHERE e.group_id = ?
-           AND e.is_reimbursement = 0
-           AND r.next_expense_created_at IS NULL
-           AND e.recurrence_rule IS NOT NULL
-           AND e.recurrence_rule != ?
-           AND (e.recurrence_end_date IS NULL OR e.recurrence_end_date >= ?)`,
-      )
-      .bind(groupId, RecurrenceRule.NONE, new Date().toISOString().slice(0, 10))
-      .all<{
-        amount: number
-        recurrence_rule: string | null
-        recurrence_interval: number
-        is_reimbursement: number
-      }>()
+    const results = await activeGroupRows<{
+      amount: number
+      recurrence_rule: string | null
+      recurrence_interval: number
+      is_reimbursement: number
+    }>(
+      db,
+      groupId,
+      db
+        .prepare(
+          `SELECT e.amount, e.recurrence_rule, e.recurrence_interval, e.is_reimbursement
+           FROM expenses e
+           INNER JOIN recurring_expense_links r
+             ON r.current_frame_expense_id = e.id
+           WHERE e.group_id = ?
+             AND e.is_reimbursement = 0
+             AND r.next_expense_created_at IS NULL
+             AND e.recurrence_rule IS NOT NULL
+             AND e.recurrence_rule != ?
+             AND (e.recurrence_end_date IS NULL OR e.recurrence_end_date >= ?)`,
+        )
+        .bind(
+          groupId,
+          RecurrenceRule.NONE,
+          new Date().toISOString().slice(0, 10),
+        ),
+    )
     return results.map((row) => ({
       amount: row.amount,
       recurrenceRule:
@@ -1204,11 +1303,11 @@ export const d1Repository: GroupRepository = {
 
   async listTags(groupId) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return []
-    const { results } = await db
-      .prepare('SELECT id, name FROM tags WHERE group_id = ?')
-      .bind(groupId)
-      .all<{ id: string; name: string }>()
+    const results = await activeGroupRows<{ id: string; name: string }>(
+      db,
+      groupId,
+      db.prepare('SELECT id, name FROM tags WHERE group_id = ?').bind(groupId),
+    )
     return results
       .map((row) => ({ id: row.id, name: row.name }))
       .sort((a, b) => a.name.localeCompare(b.name))
@@ -1216,60 +1315,67 @@ export const d1Repository: GroupRepository = {
 
   async deleteTag(groupId, tagId) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return false
     // The link rows go first and explicitly, so this does not depend on
-    // foreign keys being enforced on the connection.
-    return db.transaction(async (tx) => {
-      await tx
+    // foreign keys being enforced on the connection. Both statements check
+    // that the group is live, so no read is needed before the batch.
+    const liveTagSql = `id = ? AND group_id = ? AND EXISTS (
+      SELECT 1 FROM groups g WHERE g.id = tags.group_id AND g.deleted_at IS NULL
+    )`
+    const [, removed] = await db.batch([
+      db
         .prepare(
           `DELETE FROM expense_tags WHERE tag_id IN (
-             SELECT id FROM tags WHERE id = ? AND group_id = ?
+             SELECT id FROM tags WHERE ${liveTagSql}
            )`,
         )
-        .bind(tagId, groupId)
-        .run()
-      const removed = await tx
-        .prepare('DELETE FROM tags WHERE id = ? AND group_id = ?')
-        .bind(tagId, groupId)
-        .run()
-      return (removed.meta.changes ?? 0) > 0
-    })
+        .bind(tagId, groupId),
+      db.prepare(`DELETE FROM tags WHERE ${liveTagSql}`).bind(tagId, groupId),
+    ])
+    return removed.meta.changes > 0
   },
 
   async hasDueRecurring(groupId, nowIso) {
     const db = await getD1()
-    if (!(await activeGroupId(db, groupId))) return false
-    const row = await db
-      .prepare(
-        `SELECT 1 AS ok FROM recurring_expense_links r
-         INNER JOIN expenses e ON e.id = r.current_frame_expense_id
-         WHERE r.group_id = ? AND r.next_expense_created_at IS NULL
-           AND r.next_expense_date <= ?
-           AND ${NOT_PAST_RECURRENCE_END_SQL}
-         LIMIT 1`,
-      )
-      .bind(groupId, nowIso)
-      .first<{ ok: number }>()
-    return Boolean(row)
+    const rows = await activeGroupRows<{ ok: number }>(
+      db,
+      groupId,
+      db
+        .prepare(
+          `SELECT 1 AS ok FROM recurring_expense_links r
+           INNER JOIN expenses e ON e.id = r.current_frame_expense_id
+           WHERE r.group_id = ? AND r.next_expense_created_at IS NULL
+             AND r.next_expense_date <= ?
+             AND ${NOT_PAST_RECURRENCE_END_SQL}
+           LIMIT 1`,
+        )
+        .bind(groupId, nowIso),
+    )
+    return rows.length > 0
   },
 
   async getBalances(groupId) {
     const db = await getD1()
-    const group = await db
-      .prepare(
-        'SELECT balances_ready FROM groups WHERE id = ? AND deleted_at IS NULL',
-      )
-      .bind(groupId)
-      .first<{ balances_ready: number }>()
+    const [groupRows, balanceRows] = await batchRows(db, [
+      db
+        .prepare(
+          'SELECT balances_ready FROM groups WHERE id = ? AND deleted_at IS NULL',
+        )
+        .bind(groupId),
+      db
+        .prepare(
+          `SELECT participant_id, paid, owed FROM participant_balances
+           WHERE group_id = ? ORDER BY participant_id`,
+        )
+        .bind(groupId),
+    ])
+    const group = (groupRows as { balances_ready: number }[])[0]
     if (!group) return []
     if (group.balances_ready !== 1) return null
-    const { results } = await db
-      .prepare(
-        `SELECT participant_id, paid, owed FROM participant_balances
-         WHERE group_id = ? ORDER BY participant_id`,
-      )
-      .bind(groupId)
-      .all<{ participant_id: string; paid: number; owed: number }>()
+    const results = balanceRows as {
+      participant_id: string
+      paid: number
+      owed: number
+    }[]
     return results.map((row): ParticipantBalanceRow => ({
       participantId: row.participant_id,
       paid: Number(row.paid),
@@ -1279,34 +1385,38 @@ export const d1Repository: GroupRepository = {
 
   async fillBalances(groupId, expectedVersion, owed) {
     const db = await getD1()
-    try {
-      await db.transaction(async (tx) => {
-        // Bumping nothing: the version check only proves the rows the
-        // amounts were computed from are still the stored ones.
-        const current = await tx
-          .prepare('SELECT version FROM groups WHERE id = ?')
-          .bind(groupId)
-          .first<{ version: number }>()
-        if (!current || Number(current.version) !== expectedVersion) {
-          throw new VersionConflict()
-        }
-        await runChunks(
-          tx,
-          owed.map((row) =>
-            tx
-              .prepare(
-                'UPDATE expense_paid_for SET owed = ? WHERE expense_id = ? AND participant_id = ?',
-              )
-              .bind(row.owed, row.expenseId, row.participantId),
+    // 33 rows of three values per statement.
+    const size = Math.floor(D1_MAX_BOUND_PARAMETERS / 3)
+    const updates: SqlStatement[] = []
+    for (let i = 0; i < owed.length; i += size) {
+      const chunk = owed.slice(i, i + size)
+      updates.push(
+        db
+          .prepare(
+            `WITH v(expense_id, participant_id, owed) AS (
+               VALUES ${chunk.map(() => '(?, ?, ?)').join(', ')}
+             )
+             UPDATE expense_paid_for SET owed = v.owed FROM v
+             WHERE expense_paid_for.expense_id = v.expense_id
+               AND expense_paid_for.participant_id = v.participant_id`,
+          )
+          .bind(
+            ...chunk.flatMap((row) => [
+              row.expenseId,
+              row.participantId,
+              row.owed,
+            ]),
           ),
-        )
-        await tx.batch(balanceRefresh(tx, groupId))
-      })
-    } catch (error) {
-      if (error instanceof VersionConflict) return false
-      throw error
+      )
     }
-    return true
+    // Bumping nothing: the version check only proves the rows the amounts
+    // were computed from are still the stored ones.
+    const result = await guardedBatch(db, [
+      versionGuard(db, groupId, expectedVersion),
+      ...updates,
+      ...balanceRefresh(db, groupId),
+    ])
+    return result === 'ok'
   },
 
   async create(group) {
@@ -1342,21 +1452,22 @@ export const d1Repository: GroupRepository = {
       await db.batch([insertGroup, ...children, ...refresh])
       return
     }
-    // A large import does not fit one batch, and holding a write transaction
-    // across thousands of round trips would block every other writer. Insert
-    // the group as long-deleted so it stays invisible, then publish it last.
-    // If the function dies half way, the next cleanup run purges it.
+    // A large import is too much for one batch (a D1 call must end within 30
+    // seconds). Insert the group as long-deleted so it stays invisible, then
+    // publish it last. If the function dies half way, the next cleanup run
+    // purges it.
     const pending = db
       .prepare('UPDATE groups SET deleted_at = ? WHERE id = ?')
       .bind(PENDING_CREATE_DELETED_AT, group.id)
     const publish = db
       .prepare('UPDATE groups SET deleted_at = ? WHERE id = ?')
       .bind(group.deletedAt ?? null, group.id)
+    // Outside the try: if the id is taken, the cleanup below would delete
+    // the group that owns it.
+    await db.batch([insertGroup, pending])
     try {
-      await db.batch([insertGroup, pending])
       await runChunks(db, children)
-      await db.batch(refresh)
-      await publish.run()
+      await db.batch([...refresh, publish])
     } catch (error) {
       await db.prepare('DELETE FROM groups WHERE id = ?').bind(group.id).run()
       throw error
@@ -1365,59 +1476,45 @@ export const d1Repository: GroupRepository = {
 
   async save(group, expectedVersion, previous): Promise<WriteResult> {
     const db = await getD1()
-    try {
-      await db.transaction(async (tx) => {
-        const claimed = await tx
-          .prepare(
-            `UPDATE groups SET
-              name = ?, information = ?, currency = ?, currency_code = ?, pin_hash = ?,
-              default_split_mode = ?, fixed_expense_date_groups = ?,
-              created_at = ?, last_activity_at = ?, last_seen_at = ?, deleted_at = ?,
-              version = version + 1
-             WHERE id = ? AND version = ?`,
-          )
-          .bind(...groupMetaBinds(group), expectedVersion)
-          .run()
-        if ((claimed.meta.changes ?? 0) !== 1) throw new VersionConflict()
-        if (previous) {
-          await runChunks(tx, childPatchStatements(tx, group, previous))
-        } else {
-          await tx.batch(childDeletes(tx, group.id))
-          await runChunks(tx, childInserts(tx, group))
-        }
-        await tx.batch(balanceRefresh(tx, group.id))
-      })
-    } catch (error) {
-      if (error instanceof VersionConflict) return 'conflict'
-      throw error
-    }
-    group.version = expectedVersion + 1
-    return 'ok'
+    const claim = db
+      .prepare(
+        `UPDATE groups SET
+          name = ?, information = ?, currency = ?, currency_code = ?, pin_hash = ?,
+          default_split_mode = ?, fixed_expense_date_groups = ?,
+          created_at = ?, last_activity_at = ?, last_seen_at = ?, deleted_at = ?,
+          version = version + 1
+         WHERE id = ? AND version = ?`,
+      )
+      .bind(...groupMetaBinds(group), expectedVersion)
+    const result = await guardedBatch(db, [
+      claim,
+      claimGuard(db),
+      ...(previous
+        ? childPatchStatements(db, group, previous)
+        : [...childDeletes(db, group.id), ...childInserts(db, group)]),
+      ...balanceRefresh(db, group.id),
+    ])
+    if (result === 'ok') group.version = expectedVersion + 1
+    return result
   },
 
   async mutateExpenses(groupId, expectedVersion, mutation) {
     const db = await getD1()
     const lastActivityAt = mutation.lastActivityAt ?? new Date().toISOString()
-    try {
-      await db.transaction(async (tx) => {
-        const claimed = await tx
-          .prepare(
-            `UPDATE groups SET
-              last_activity_at = ?,
-              version = version + 1
-             WHERE id = ? AND version = ? AND deleted_at IS NULL`,
-          )
-          .bind(lastActivityAt, groupId, expectedVersion)
-          .run()
-        if ((claimed.meta.changes ?? 0) !== 1) throw new VersionConflict()
-        await runChunks(tx, expenseMutationStatements(tx, groupId, mutation))
-        await tx.batch(balanceRefresh(tx, groupId))
-      })
-    } catch (error) {
-      if (error instanceof VersionConflict) return 'conflict'
-      throw error
-    }
-    return 'ok'
+    const claim = db
+      .prepare(
+        `UPDATE groups SET
+          last_activity_at = ?,
+          version = version + 1
+         WHERE id = ? AND version = ? AND deleted_at IS NULL`,
+      )
+      .bind(lastActivityAt, groupId, expectedVersion)
+    return guardedBatch(db, [
+      claim,
+      claimGuard(db),
+      ...expenseMutationStatements(db, groupId, mutation),
+      ...balanceRefresh(db, groupId),
+    ])
   },
 
   async delete(id) {

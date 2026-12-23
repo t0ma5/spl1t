@@ -1,8 +1,8 @@
-> **spl1t** is the Cloudflare version of spli7, not ported yet. The text below still describes spli7 on Vercel. Plan: [PORT.md](PORT.md).
+> **spl1t** is the Cloudflare version of spli7, port in progress. The database already runs on **Cloudflare D1** (step 1 of [PORT.md](PORT.md)); hosting, receipts and cron below still describe spli7 on Vercel.
 
 [<img alt="spli7" height="60" src="./public/logo/128x128.png" />](https://spli7.vercel.app)
 
-**spli7** is an open source expense-tracking app based on [Spliit](https://github.com/spliit-app/spliit). This fork deploys on **Vercel** (project **spli7**) with **Turso** (libSQL/SQLite) as the database — not Prisma/Postgres.
+**spli7** is an open source expense-tracking app based on [Spliit](https://github.com/spliit-app/spliit). This fork deploys on **Vercel** (project **spli7**) with **Cloudflare D1** (SQLite) as the database — not Prisma/Postgres.
 
 **Live:** [https://spli7.vercel.app](https://spli7.vercel.app)
 
@@ -10,7 +10,7 @@ Do **not** host this app on **Cloudflare Workers Free**, CPU capped at **10 ms**
 
 ## Features
 
-Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · 🔴 new in this Vercel / Turso fork
+Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · 🔴 new in this fork
 
 - [x] 🟢 Create a group and share it with friends
 - [x] 🟢 Create expenses with description
@@ -57,7 +57,7 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - [x] 🔴 **Receipt photos** on expenses, stored in a **private** Vercel Blob store and served only to people who can open the group (PIN respected)
 - [x] 🔴 **Daily automatic backups** of the whole database to private Blob storage (30 days + 12 monthly copies)
 - [x] 🔴 **Add expenses offline**: saved on the device and sent automatically when you are back online, without duplicates
-- [x] 🔴 **Test database**: one command copies live data into a Turso test DB for safe UI and migration checks
+- [x] 🔴 **Local database**: `npm run dev` runs on a local D1 database, and a backup restores into it for safe UI and migration checks
 - [ ] ❌ Create expense by scanning a receipt (removed — see below)
 
 ## Stack
@@ -65,20 +65,21 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - [Next.js](https://nextjs.org/) for the web application
 - [TailwindCSS](https://tailwindcss.com/) for the styling
 - [shadcn/UI](https://ui.shadcn.com/) for the UI components
-- [Turso](https://turso.tech/) (libSQL/SQLite) for persistence (SQL, transactions, optimistic concurrency)
+- [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite) for persistence (SQL, atomic batches, optimistic concurrency)
 - [Vercel](https://vercel.com/) for hosting (project **spli7**)
 
 ## Data model notes
 
-- Groups, participants, expenses, payers, shares, and activity live in **SQLite** tables on Turso (see `migrations/0001_init.sql`, `0002_keyset_indexes.sql`).
-- Concurrent edits use an integer `version` column and retry on conflict (not last-write-wins KV).
+- Groups, participants, expenses, payers, shares, and activity live in **SQLite** tables on D1 (see `migrations/0001_init.sql`, `0002_keyset_indexes.sql`).
+- Concurrent edits use an integer `version` column and retry on conflict (not last-write-wins KV). D1 has no interactive transaction, so every guarded write is **one `batch`** (one transaction): the `UPDATE … WHERE version = ?` that claims the version, then `INSERT INTO version_conflict (stale) SELECT NULL WHERE changes() = 0`, then the rows, then the balance refresh. When the claim matched no row, that insert breaks the NOT NULL column of the always-empty `version_conflict` table (migration `0009`), D1 rolls the whole batch back and the app reloads and retries. Only that table's error counts as a conflict; any other failed constraint is reported as an error. A guarded write is never split over several batches.
+- Rows are written with multi-row inserts (at most 100 bound parameters per statement, D1's limit) and related reads share one batch, because Workers Free allows 50 D1 queries per request and a batch counts as one. A large import is inserted as a hidden group in several batches and published last.
 - Expense lists and activity history page with **keyset cursors** (`expense_date`/`created_at`/`id`, not `OFFSET`). Adding or editing one expense writes only that row (plus an activity), not the whole group. Stats still read every expense but skip documents and recurring links.
-- **Balance ledger** (migration `0006`): each paid-for row stores its exact `owed` amount (the same largest-remainder split as `getBalances`), and `participant_balances` keeps per-participant `paid`/`owed` sums, rebuilt in the same transaction as every expense write. The balances page and the cross-group balance on `/groups` read one row per participant instead of loading the whole expense history. Groups written before `0006` have `balances_ready = 0`: their first balance read sums in memory as before, then fills the ledger after the response (skipped if the group changed meanwhile). Backups leave the derived table out; `restore-db.mjs` resets `balances_ready` so restored groups refill.
+- **Balance ledger** (migration `0006`): each paid-for row stores its exact `owed` amount (the same largest-remainder split as `getBalances`), and `participant_balances` keeps per-participant `paid`/`owed` sums, rebuilt in the same batch as every expense write. The balances page and the cross-group balance on `/groups` read one row per participant instead of loading the whole expense history. Groups written before `0006` have `balances_ready = 0`: their first balance read sums in memory as before, then fills the ledger after the response (skipped if the group changed meanwhile). Backups leave the derived table out; `restore-db.mjs` resets `balances_ready` so restored groups refill.
 - Optional group PIN is hashed with PBKDF2, never returned to clients, and enforced on tRPC + export routes via an HTTP-only cookie (`PIN_SECRET`).
 - Groups track `lastActivityAt` on mutations and `lastSeenAt` on reads. After **24 months** without either, cleanup soft-deletes them; soft-deleted groups can be restored for **30 days**, then are hard-deleted.
 - Cron (Bearer `CRON_SECRET`): `GET/POST /api/cron/cleanup-groups`, `/api/cron/recurring`, `/api/cron/backup`. Vercel Cron runs cleanup + recurring daily. Legacy KV import (`/api/cron/migrate-kv`) returns 410.
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
-- Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). After migration `0004`, run `node --env-file=.env.local scripts/backfill-search-text.mjs` once.
+- Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). `scripts/restore-db.mjs` fills it for rows of an older backup that lack it.
 - Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour per address, 200 per group and 700 in total in 30 days.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.
@@ -90,9 +91,9 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 
 - **Daily, automatic:** Vercel Cron calls `/api/cron/backup` at 05:00 UTC. It gzips every table into the private Blob store as `backups/spli7-backup-<date>.json.gz` and keeps the last 30 days plus the first backup of each of the last 12 months.
 - **List or fetch:** `node --env-file=.env.local scripts/download-backup.mjs` lists them; add `latest` or a date (`2026-10-24`) to download into `backups/` (gitignored).
-- **Manual dump:** `node --env-file=.env.local scripts/backup-db.mjs` reads Turso directly; `/api/cron/backup?download=1` (Bearer `CRON_SECRET`) returns the dump over HTTP.
-- **Restore:** `scripts/restore-db.mjs <file>` (`.json` or `.json.gz`) loads a dump into an **empty** database that already has the migrations; it refuses to run if the target has groups.
-- Turso Free point-in-time restore only covers 24 hours, so the daily copies are the real safety net.
+- **Manual dump:** `npm run db:backup` writes the **local** D1 database to `backups/spl1t-backup-<date>.json`; `npm run db:backup -- --remote` dumps the real one (needs `npx wrangler login`). `/api/cron/backup?download=1` (Bearer `CRON_SECRET`) returns the dump over HTTP. The format is spli7's (`spli7-backup-1`), so a spli7 backup restores here.
+- **Restore:** `npm run db:restore -- <file>` (`.json` or `.json.gz`) loads a dump into an **empty** database that already has the migrations; it refuses to run if the target has groups. It writes to the **local** database unless you add `--remote`.
+- D1 Time Travel on the Free plan only goes back 7 days, so the dated copies are the real safety net.
 
 ## Pay buttons (this fork)
 
@@ -120,25 +121,24 @@ In **Settings → Participants**, open **Payment details** under a person and ad
 - They are sent when the connection returns, when you come back to the tab, or when the app opens. The expense id is fixed on the device, so a retry never creates a duplicate.
 - PIN-protected groups keep queued expenses until you unlock them (**Unlock to sync**). Editing or deleting offline, and attaching photos offline, are not supported.
 
-## Test database
+## Local database
 
-A Turso copy of live data for clicking through changes and running new migrations before they touch production.
+`npm run dev` applies pending migrations to a local D1 database in `.wrangler/state` (gitignored) and starts the app on it. Nothing local ever reaches the real database: only commands with `--remote` do.
 
 ```bash
-npm run testdb -- create    # copy live into spli7-test, write .env.testdb.local
-npm run testdb -- migrate   # apply migrations/ to the copy
-npm run dev:testdb          # next dev against the copy
-npm run testdb -- refresh   # fresh copy of live data
-npm run testdb -- delete
+npm run db:migrate:local                 # apply migrations/ to the local database
+npm run db:restore -- backups/<file>     # load a backup into it (must be empty)
+npm run db:backup                        # dump it to backups/
+npm run db:migrate:remote                # apply migrations/ to the real database
 ```
 
-Needs `TURSO_PLATFORM_TOKEN` (Turso dashboard → Settings → API tokens) and `TURSO_ORG` in `.env.local`. The copy holds real people's data: keep it private and delete it when done.
+To start again from nothing, delete `.wrangler/state` and run `npm run db:migrate:local`. A restored backup holds real people's data: keep it private and delete it when done.
 
-Receipt photos and backups are switched off in the test database. The copy's expenses point at the live receipt photos, so `.env.testdb.local` sets the Blob keys (`BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`, `VERCEL_OIDC_TOKEN`) to empty and `npm run dev:testdb` blanks them again. Existing receipts show as missing, new ones cannot be attached, and deleting an expense or group in the copy leaves the live photos alone. Do not remove those empty lines: Next would then read the live keys from `.env.local`. If your `.env.testdb.local` was written before this change, run `npm run testdb -- create` once to rewrite it.
+A restored copy's expenses point at the live receipt photos. Keep the Blob keys (`BLOB_READ_WRITE_TOKEN`, `BLOB_STORE_ID`, `VERCEL_OIDC_TOKEN`) out of `.env.local` while working on it, or deleting an expense or a group locally deletes the live photo.
 
 ## Extra UX (this fork)
 
-Ideas below track community demand from [Spliit Cloud’s roadmap](https://github.com/antonio-ivanovski/spliit-cloud/blob/main/ROADMAP.md), upstream Spliit issues/PRs, and hardening patterns from [anon-spliit](https://github.com/sora-grayscale/anon-spliit) (reimplemented for this SQLite/Turso fork — not a code port of their E2EE/auth stack).
+Ideas below track community demand from [Spliit Cloud’s roadmap](https://github.com/antonio-ivanovski/spliit-cloud/blob/main/ROADMAP.md), upstream Spliit issues/PRs, and hardening patterns from [anon-spliit](https://github.com/sora-grayscale/anon-spliit) (reimplemented for this SQLite fork — not a code port of their E2EE/auth stack).
 
 | Feature                                      | Notes                                                                                                                                                    | Prior art                                                                                                                                                             |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -248,62 +248,33 @@ Upstream Spliit optional features that depended on **AWS S3** and **OpenAI** are
 
 What changed vs upstream:
 
-- Prisma and Postgres were replaced with **Turso** (same SQLite schema as the later D1 tables).
+- Prisma and Postgres were replaced with SQLite tables, on **Cloudflare D1** here (spli7 runs the same schema on Turso).
 - **Balances come from a stored ledger**, not a full scan. Upstream loads every expense of a group (and of every group in the cross-group balance) on each balances view and sums them in JavaScript, so the cost grows with group history. Here every expense write also rebuilds per-participant sums in SQL, so a balance read is one row per participant. Rounding is unchanged: the ledger stores the same largest-remainder split, and tests compare it against `getBalances`. Proposed upstream in [spliit-app/spliit#686](https://github.com/spliit-app/spliit/issues/686).
 - S3/OpenAI packages and env vars were dropped. Keep `NEXT_PUBLIC_ENABLE_RECEIPT_EXTRACT` and `NEXT_PUBLIC_ENABLE_CATEGORY_EXTRACT` unset or `false` (the app refuses to start otherwise).
 - Receipt photos need `NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS=true` **and** a connected private Vercel Blob store (e.g. `npx vercel blob create-store spli7-private --access private`). Connecting the store gives either `BLOB_STORE_ID` (the current default: the app then uses Vercel's short-lived OIDC token, nothing long-lived to leak) or an older `BLOB_READ_WRITE_TOKEN`; both work. Receipt/category AI would need an explicit product decision.
 
 ## Run locally
 
-1. Clone the repository: `git clone https://github.com/t0ma5/spli7.git`
-2. Copy `.env.example` to `.env.local` and set `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, plus `PIN_SECRET` / `CRON_SECRET` if you need PIN or cron locally
-3. Install and apply Turso migrations:
+1. Clone the repository: `git clone https://github.com/t0ma5/spl1t.git`
+2. Copy `.env.example` to `.env.local` and set `PIN_SECRET` / `CRON_SECRET` if you need PIN or cron locally. The database needs no variable: it is the `DB` binding in `wrangler.toml`
+3. Install:
 
 ```bash
 npm install
-npm run db:migrate:local
 ```
 
-4. Set `NEXT_PUBLIC_BASE_URL` (production is `https://spli7.vercel.app`)
-5. Run `npm run dev`
+4. Set `NEXT_PUBLIC_BASE_URL` (locally `http://localhost:3000`)
+5. Run `npm run dev` (creates and migrates the local D1 database, then starts Next.js)
 
-## Deploy to Vercel
+## Deploy
 
-GitHub and Vercel are **not** linked by default. Treat them as two separate actions:
+Not deployable yet: the app still needs a Next.js server until steps 2 to 4 of [PORT.md](PORT.md) are done. Until then `spl1t.pages.dev` redirects to spli7. Never deploy this repo to the Vercel project **spli7**; that is the live app.
 
-1. **GitHub** — `git push` updates the repo. CI (push) only runs types/lint/format/tests.
-2. **Vercel** — `npx vercel --prod` updates project **spli7**. Use `npm run deploy`: it runs the type check, lint and tests first (`npm run check`) and stops if one fails.
-
-Requires **Node.js 22+**.
-
-```bash
-npx turso db create spli7
-npx turso db show spli7 --url
-npx turso db tokens create spli7
-npm run db:migrate:remote
-npx vercel --prod --yes --name spli7
-```
-
-Set these on the Vercel project:
-
-- `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` (Preview should point at the test DB, not live)
-- `PIN_SECRET` / `CRON_SECRET`
-- `NEXT_PUBLIC_BASE_URL=https://spli7.vercel.app`
-- `BLOB_STORE_ID` (added when the Blob store is connected; an older `BLOB_READ_WRITE_TOKEN` also works) and `NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS=true` for receipt photos and daily backups. Locally, `npx vercel env pull` refreshes the OIDC token, which expires after about 12 hours
-
-Turso migrations are **not** applied by `vercel --prod` — run `npm run db:migrate:remote` when `migrations/` changes.
-
-### Ops notes
-
-- `regions` in `vercel.json` must stay next to the Turso database (`dub1`, Dublin, for `aws-eu-west-1`). One page load runs many queries one after another, so distance to the database counts many times and distance to the user once. Change both together.
-- Pushing code to GitHub does **not** update the live site until you deploy to Vercel (or link Git).
-- Prefer `git` / GitHub CLI over the GitHub web “upload files” UI — uploads often drop directories.
-- Vercel Cron in `vercel.json` calls `/api/cron/backup`, `/api/cron/recurring` and `/api/cron/cleanup-groups` daily when `CRON_SECRET` is set.
-- New migrations: `npm run testdb -- migrate` first, then `npm run db:migrate:remote` **before** deploying code that writes new columns.
+New migrations: `npm run db:migrate:local` first, then `npm run db:migrate:remote` **before** deploying code that needs them. Never rename or edit a migration file that was applied: D1 records them by file name.
 
 ## Health check
 
-- `GET /api/health/readiness` or `GET /api/health` — app ready, including a read-only Turso probe
+- `GET /api/health/readiness` or `GET /api/health` — app ready, including a read-only D1 probe
 - `GET /api/health/liveness` — process alive only
 
 ## Credits & provenance

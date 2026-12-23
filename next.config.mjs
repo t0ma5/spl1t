@@ -5,7 +5,8 @@ const withNextIntl = createNextIntlPlugin('./src/i18n/request.ts')
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  serverExternalPackages: ['@libsql/client', '@libsql/hrana-client'],
+  // Local D1 for `next dev` (src/instrumentation.ts); never bundled.
+  serverExternalPackages: ['wrangler'],
   images: {
     remotePatterns: [],
   },

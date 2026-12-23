@@ -1,67 +1,13 @@
 /**
  * @jest-environment node
  */
-// Runs the real Turso SQL (migrations + d1 repository) on node:sqlite, so the
+// Runs the real D1 SQL (migrations + d1 repository) on node:sqlite, so the
 // balance ledger is checked against the in-memory getBalances oracle.
-import type { SqlDatabase, SqlStatement } from '@/lib/db/sql'
+import { DatabaseSync, sqliteDatabase } from '@/lib/db/sqlite-test-db'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-// node:sqlite ships with Node 22+; @types/node here predates it.
-type DatabaseSync = {
-  readonly isTransaction: boolean
-  exec(sql: string): void
-  prepare(sql: string): {
-    get(...args: unknown[]): unknown
-    all(...args: unknown[]): unknown[]
-    run(...args: unknown[]): { changes: number | bigint }
-  }
-  close(): void
-}
-const { DatabaseSync } = require('node:sqlite') as {
-  DatabaseSync: new (path: string) => DatabaseSync
-}
-
 let sqlite: DatabaseSync
-
-function sqliteDatabase(): SqlDatabase {
-  const statement = (sql: string, args: unknown[] = []): SqlStatement => {
-    const values = args.map((value) => (value === undefined ? null : value))
-    const prepared = () => sqlite.prepare(sql)
-    return {
-      sql,
-      args: values as SqlStatement['args'],
-      bind: (...next) => statement(sql, next),
-      first: async <T>() => (prepared().get(...values) as T) ?? null,
-      all: async <T>() => ({ results: prepared().all(...values) as T[] }),
-      run: async () => ({
-        meta: { changes: Number(prepared().run(...values).changes) },
-      }),
-    }
-  }
-  const atomically = async <T>(fn: () => Promise<T>): Promise<T> => {
-    if (sqlite.isTransaction) return fn()
-    sqlite.exec('BEGIN')
-    try {
-      const result = await fn()
-      sqlite.exec('COMMIT')
-      return result
-    } catch (error) {
-      sqlite.exec('ROLLBACK')
-      throw error
-    }
-  }
-  const db: SqlDatabase = {
-    prepare: (sql) => statement(sql),
-    batch: (stmts) =>
-      atomically(async () => {
-        for (const stmt of stmts) await stmt.run()
-        return []
-      }),
-    transaction: (fn) => atomically(() => fn(db)),
-  }
-  return db
-}
 
 jest.mock('nanoid', () => {
   let n = 0
@@ -69,7 +15,7 @@ jest.mock('nanoid', () => {
 })
 
 jest.mock('./client', () => ({
-  getD1: async () => sqliteDatabase(),
+  getD1: async () => sqliteDatabase(() => sqlite),
 }))
 
 import {
@@ -118,7 +64,7 @@ function expenseForm(
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
-describe('balance ledger on the Turso schema', () => {
+describe('balance ledger on the D1 schema', () => {
   beforeEach(migrate)
   afterEach(() => sqlite.close())
 

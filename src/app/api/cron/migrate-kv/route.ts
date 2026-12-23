@@ -6,7 +6,7 @@ export const runtime = 'nodejs'
 export async function POST(req: Request) {
   if (!isCronAuthorized(req)) return unauthorized()
   return NextResponse.json(
-    { error: 'Legacy KV import is retired. Data lives in Turso.' },
+    { error: 'Legacy KV import is retired. Data lives in D1.' },
     { status: 410 },
   )
 }
