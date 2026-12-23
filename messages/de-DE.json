@@ -142,7 +142,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "Optionaler 4–8-stelliger PIN. Jeder mit dem Link benötigt beim ersten Zugriff weiterhin einen PIN."
+      "description": "Optionaler 6–8-stelliger PIN. Jeder mit dem Link benötigt beim ersten Zugriff weiterhin einen PIN."
     }
   },
   "ExpenseForm": {

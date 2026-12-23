@@ -1,15 +1,19 @@
 import { setD1Binding } from '@/lib/db/client'
+import { setDocumentStore } from '@/lib/documents'
+import { documentStoreOf } from '@/server/r2-documents'
 import {
   clientKeyFromHeaders,
   runInRequest,
   type RequestContext,
   type ServerConfig,
 } from '@/server/request-context'
-import type { D1Database } from '@cloudflare/workers-types'
+import type { D1Database, R2Bucket } from '@cloudflare/workers-types'
 
 /** Bindings and variables of the Pages project (wrangler.toml, .dev.vars). */
 export type ApiEnv = {
   DB?: D1Database
+  /** The private bucket of receipt photos. Without it they are off. */
+  RECEIPTS?: R2Bucket
   PIN_SECRET?: string
 }
 
@@ -91,6 +95,7 @@ export async function handleApi(
       memo: new Map(),
     }
     setD1Binding(event.env.DB)
+    setDocumentStore(documentStoreOf(event.env.RECEIPTS))
     const response = await runInRequest(context, () => handler(event))
     return finish(response, setCookies)
   } catch (error) {
@@ -141,12 +146,39 @@ export async function handleHealth(
     database = { status: 'unhealthy', error: 'Database connection failed' }
   }
 
+  // Reported, not judged: a late backup does not stop the API from serving.
+  let backup: { lastComplete: string | null; ageHours: number | null } | null =
+    null
+  if (database.status === 'healthy') {
+    try {
+      const row = await event.env
+        .DB!.prepare("SELECT value FROM app_state WHERE key = 'backup'")
+        .first<{ value: string }>()
+      const finishedAt = row
+        ? (JSON.parse(row.value) as { finishedAt?: string }).finishedAt
+        : undefined
+      backup = {
+        lastComplete: finishedAt ?? null,
+        ageHours: finishedAt
+          ? Math.round((Date.now() - Date.parse(finishedAt)) / 360_000) / 10
+          : null,
+      }
+    } catch {
+      // Before migration 0010 there is no such table.
+    }
+  }
+
   const healthy = config.status === 'healthy' && database.status === 'healthy'
   return finish(
     jsonResponse(
       {
         status: healthy ? 'healthy' : 'unhealthy',
-        services: { database, config },
+        services: {
+          database,
+          config,
+          receipts: { enabled: Boolean(event.env.RECEIPTS) },
+          ...(backup ? { backup } : {}),
+        },
       },
       healthy ? 200 : 503,
     ),

@@ -138,7 +138,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "Valinnainen 4–8-numeroinen PIN. Linkin saajan on silti annettava PIN ensimmäisellä käyttökerralla."
+      "description": "Valinnainen 6–8-numeroinen PIN. Linkin saajan on silti annettava PIN ensimmäisellä käyttökerralla."
     }
   },
   "ExpenseForm": {

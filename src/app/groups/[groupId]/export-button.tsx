@@ -7,13 +7,10 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
 import { importChunk } from '@/lib/chunk-reload'
-import type { CsvExportGroup } from '@/lib/export-csv'
+import { exportJsonFilename, loadGroupExport } from '@/lib/export-rows'
+import { trpc } from '@/trpc/client'
 import { Download, FileDown, FileJson } from 'lucide-react'
 import { useTranslations } from 'use-intl'
-
-function exportJsonUrl(groupId: string) {
-  return `/api/groups/${groupId}/export/json`
-}
 
 function downloadFile(content: string, filename: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
@@ -30,15 +27,30 @@ export default function ExportButton({ groupId }: { groupId: string }) {
   const t = useTranslations('Expenses')
   const tTags = useTranslations('Tags')
   const { toast } = useToast()
+  const utils = trpc.useUtils()
 
-  // The CSV is built here from the JSON export, not on the server.
+  // Both files are built here, from small pages of rows: the API never
+  // loads a whole group (src/lib/export-rows.ts).
+  const loadExport = () =>
+    loadGroupExport((part, cursor) =>
+      utils.client.groups.export.rows.query({ groupId, part, cursor }),
+    )
+
+  async function exportJson() {
+    try {
+      downloadFile(
+        JSON.stringify(await loadExport()),
+        exportJsonFilename(),
+        'application/json',
+      )
+    } catch {
+      toast({ description: tTags('loadError'), variant: 'destructive' })
+    }
+  }
+
   async function exportCsv() {
     try {
-      const response = await fetch(exportJsonUrl(groupId), {
-        credentials: 'include',
-      })
-      if (!response.ok) throw new Error(`Export failed: ${response.status}`)
-      const group = (await response.json()) as CsvExportGroup
+      const group = await loadExport()
       // The CSV writer is loaded on the first export, not with the page.
       const { buildExpensesCsv, expensesCsvFilename } = await importChunk(
         () => import('@/lib/export-csv'),
@@ -61,18 +73,14 @@ export default function ExportButton({ groupId }: { groupId: string }) {
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent>
-        <DropdownMenuItem asChild>
-          <a
-            href={exportJsonUrl(groupId)}
-            target="_blank"
-            rel="noreferrer"
+        <DropdownMenuItem onSelect={() => void exportJson()}>
+          <div
+            className="flex items-center gap-2 cursor-pointer"
             title={t('exportJson')}
           >
-            <div className="flex items-center gap-2">
-              <FileJson className="w-4 h-4" />
-              <p>{t('exportJson')}</p>
-            </div>
-          </a>
+            <FileJson className="w-4 h-4" />
+            <p>{t('exportJson')}</p>
+          </div>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => void exportCsv()}>
           <div

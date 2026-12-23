@@ -142,7 +142,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "Optionele pincode van 4–8 cijfers. Iedereen met de link heeft nog een pincode nodig om de groep de eerste keer te openen."
+      "description": "Optionele pincode van 6–8 cijfers. Iedereen met de link heeft nog een pincode nodig om de groep de eerste keer te openen."
     }
   },
   "ExpenseForm": {

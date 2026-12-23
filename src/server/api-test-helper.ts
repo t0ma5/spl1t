@@ -7,7 +7,7 @@ import {
   sqliteDatabase,
   type DatabaseSync as Sqlite,
 } from '@/lib/db/sqlite-test-db'
-import { handleExportJson } from '@/server/export'
+import { ExportNotFoundError, loadGroupExport } from '@/lib/export-rows'
 import { handleApi, type ApiEnv, type ApiEvent } from '@/server/handler'
 import { TEST_PIN_SECRET } from '@/server/test-request'
 import { handleTrpc } from '@/server/trpc'
@@ -203,6 +203,18 @@ export async function mutate<T = any>(
   )) as ApiResult<T>
 }
 
+/** A route that is not tRPC (the receipt photos), with its path parameters. */
+export async function callRoute(
+  handler: (event: ApiEvent) => Promise<Response>,
+  request: Request,
+  params: Record<string, string>,
+  options: CallOptions = {},
+) {
+  return result(
+    await handleApi({ ...event(request, options), params }, handler),
+  )
+}
+
 /** The export file of a group, as the browser gets it. */
 export type ExportedGroup = {
   participants: { id: string; name: string }[]
@@ -216,16 +228,41 @@ export type ExportedGroup = {
   activities: { expenseId: string | null; participantId: string | null }[]
 }
 
+/**
+ * The export file as the browser builds it: every page of rows through the
+ * API, put together by `loadGroupExport`. `status` is 200, or the status of
+ * the page that was refused.
+ */
 export async function exportJson(groupId: string, options: CallOptions = {}) {
-  const path = `/api/groups/${groupId}/export/json`
-  const base = event(request(path, { method: 'GET' }, options), options)
-  const answer = await result(
-    await handleApi({ ...base, params: { groupId } }, handleExportJson),
-  )
+  let refused: ApiResult | undefined
+  let requests = 0
+  let body = ''
+  try {
+    body = JSON.stringify(
+      await loadGroupExport(async (part, cursor) => {
+        requests += 1
+        const page = await query<string>(
+          'groups.export.rows',
+          { groupId, part, cursor },
+          options,
+        )
+        if (page.status !== 200) {
+          refused = page
+          throw new Error(page.error?.message)
+        }
+        return page.data
+      }),
+    )
+  } catch (error) {
+    if (!refused && !(error instanceof ExportNotFoundError)) throw error
+  }
   return {
-    ...answer,
+    status: refused ? refused.status : body ? 200 : 404,
+    body: refused ? refused.body : body,
+    /** API calls the file took. */
+    requests,
     /** The parsed file; only when the status is 200. */
-    group: () => JSON.parse(answer.body) as ExportedGroup,
+    group: () => JSON.parse(body) as ExportedGroup,
   }
 }
 

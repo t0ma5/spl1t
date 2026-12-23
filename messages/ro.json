@@ -133,7 +133,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "PIN opțional de 4–8 cifre. Oricine are linkul tot are nevoie de un PIN la prima accesare a grupului."
+      "description": "PIN opțional de 6–8 cifre. Oricine are linkul tot are nevoie de un PIN la prima accesare a grupului."
     }
   },
   "ExpenseForm": {

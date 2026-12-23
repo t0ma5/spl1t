@@ -138,7 +138,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "PIN opcional de 4–8 dígitos. Quem tiver a ligação ainda precisa de um PIN para aceder ao grupo pela primeira vez."
+      "description": "PIN opcional de 6–8 dígitos. Quem tiver a ligação ainda precisa de um PIN para aceder ao grupo pela primeira vez."
     }
   }
 }

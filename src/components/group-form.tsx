@@ -379,7 +379,7 @@ export function GroupForm({
                       inputMode="numeric"
                       autoComplete="off"
                       className="text-base max-w-xs"
-                      placeholder="••••"
+                      placeholder="••••••"
                       {...field}
                     />
                   </FormControl>

@@ -5,12 +5,15 @@ import {
   expenseIsAfterCursor,
 } from '@/lib/db/list-cursor'
 import type {
+  ActivityListCursor,
   ActivityListOptions,
+  ExpenseListCursor,
   ExpenseListOptions,
   GroupRepository,
   PinAttemptState,
   WriteResult,
 } from '@/lib/db/repository'
+import type { ExportWireActivity, ExportWireExpense } from '@/lib/export-rows'
 import {
   getLastActivityAt,
   isPastRecurrenceEnd,
@@ -111,6 +114,19 @@ function applyActivityOptions(
     next = next.slice(0, options.length)
   }
   return next
+}
+
+/** Deleted long enough to purge, and not an import still being written. */
+function isExpired(
+  group: GroupDocument,
+  deletedBeforeIso: string,
+  importIdleIso: string,
+): boolean {
+  if (!group.deletedAt || group.deletedAt >= deletedBeforeIso) return false
+  return !(
+    group.deletedAt === PENDING_CREATE_DELETED_AT &&
+    (group.lastActivityAt ?? group.createdAt) >= importIdleIso
+  )
 }
 
 export function createMemoryRepository(
@@ -298,6 +314,98 @@ export function createMemoryRepository(
             }
           : undefined,
       }
+    },
+    async listExportRows(groupId, options) {
+      const group = groups.get(groupId)
+      if (!group || group.deletedAt) return null
+      const mark = `${group.version ?? 0}:${(tagsByGroup.get(groupId) ?? []).length}`
+      if (options.part === 'activities') {
+        return {
+          mark,
+          rows: applyActivityOptions(group.activities, {
+            after: options.after as ActivityListCursor | undefined,
+            length: options.length,
+          }).map((activity) =>
+            JSON.stringify([
+              activity.id,
+              activity.time,
+              activity.activityType,
+              activity.participantId,
+              activity.expenseId,
+              activity.data,
+            ] satisfies ExportWireActivity),
+          ),
+        }
+      }
+      const byParticipant = <T extends { participantId: string }>(rows: T[]) =>
+        [...rows].sort((a, b) => (a.participantId < b.participantId ? -1 : 1))
+      return {
+        mark,
+        rows: applyExpenseOptions(group.expenses, {
+          after: options.after as ExpenseListCursor | undefined,
+          length: options.length,
+        }).map((expense) =>
+          JSON.stringify([
+            expense.id,
+            expense.createdAt,
+            expense.expenseDate,
+            expense.title,
+            expense.categoryId,
+            expense.amount,
+            expense.originalAmount ?? null,
+            expense.originalCurrency ?? null,
+            expense.conversionRate ?? null,
+            expense.isReimbursement ? 1 : 0,
+            expense.splitMode,
+            expense.recurrenceRule ?? null,
+            expense.recurrenceInterval ?? null,
+            expense.recurrenceEndDate ?? null,
+            expense.notes ?? null,
+            byParticipant(getExpensePaidBy(expense)).map((paidBy) => [
+              paidBy.participantId,
+              paidBy.amount,
+            ]),
+            byParticipant(expense.paidFor).map((paidFor) => [
+              paidFor.participantId,
+              paidFor.shares,
+            ]),
+            (expense.tags ?? []).map((tag) => tag.name),
+            expense.documents.map((document) => [
+              document.id,
+              document.url,
+              document.width,
+              document.height,
+            ]),
+          ] satisfies ExportWireExpense),
+        ),
+      }
+    },
+    async listUserBalances(pairs) {
+      return pairs.flatMap(({ groupId, participantId }) => {
+        const group = groups.get(groupId)
+        const participant = group?.participants.find(
+          (item) => item.id === participantId,
+        )
+        if (!group || group.deletedAt || !participant) return []
+        const sums = sumExpenseBalances(group.expenses).find(
+          (row) => row.participantId === participantId,
+        )
+        return [
+          {
+            groupId,
+            groupName: group.name,
+            currency: group.currency,
+            currencyCode: group.currencyCode ?? null,
+            pinHash: group.pinHash ?? null,
+            lastSeenAt: group.lastSeenAt ?? null,
+            participantId,
+            participantName: participant.name,
+            paid: sums?.paid ?? 0,
+            owed: sums?.owed ?? 0,
+            ready: true,
+          },
+        ]
+      })
     },
     async listTags(groupId) {
       const group = groups.get(groupId)
@@ -505,27 +613,59 @@ export function createMemoryRepository(
     async listIds() {
       return Array.from(groups.keys())
     },
-    async listLifecycle() {
-      return Array.from(groups.values()).map((group) => ({
-        id: group.id,
-        createdAt: group.createdAt,
-        lastActivityAt: group.lastActivityAt ?? null,
-        lastSeenAt: group.lastSeenAt ?? null,
-        deletedAt: group.deletedAt ?? null,
-      }))
+    async listExpiredGroups(deletedBeforeIso, importIdleIso, afterId, limit) {
+      return Array.from(groups.values())
+        .filter(
+          (group) =>
+            isExpired(group, deletedBeforeIso, importIdleIso) &&
+            group.id > afterId,
+        )
+        .sort((a, b) => (a.id < b.id ? -1 : 1))
+        .slice(0, limit)
+        .map((group) => ({
+          id: group.id,
+          createdAt: group.createdAt,
+          lastActivityAt: group.lastActivityAt ?? null,
+          lastSeenAt: group.lastSeenAt ?? null,
+          deletedAt: group.deletedAt ?? null,
+        }))
     },
-    async softDeleteIfInactive(id, deletedAt, inactiveBeforeIso) {
+    async markGroupPurging(id, deletedBeforeIso, importIdleIso) {
       const group = groups.get(id)
-      if (!group || group.deletedAt) return false
-      const last = getLastActivityAt(group)
-      if (last >= new Date(inactiveBeforeIso)) return false
-      group.deletedAt = deletedAt
+      if (!group || !isExpired(group, deletedBeforeIso, importIdleIso)) {
+        return false
+      }
+      group.deletedAt = PENDING_CREATE_DELETED_AT
       group.version = (group.version ?? 0) + 1
       return true
     },
-    async listGroupIdsWithDueRecurring(nowIso) {
+    async purgeGroupSlice(id, limits) {
+      const group = groups.get(id)
+      if (!group) return 'gone'
+      if (group.deletedAt !== PENDING_CREATE_DELETED_AT) return 'skipped'
+      group.activities.splice(0, limits.activities)
+      group.expenses.splice(0, limits.expenses)
+      if (group.activities.length > 0 || group.expenses.length > 0) {
+        return 'more'
+      }
+      await this.delete(id)
+      return 'gone'
+    },
+    async softDeleteInactiveGroups(deletedAt, inactiveBeforeIso, limit) {
+      let changed = 0
+      for (const group of Array.from(groups.values())) {
+        if (changed >= limit) break
+        if (group.deletedAt) continue
+        if (getLastActivityAt(group) >= new Date(inactiveBeforeIso)) continue
+        group.deletedAt = deletedAt
+        group.version = (group.version ?? 0) + 1
+        changed += 1
+      }
+      return changed
+    },
+    async listGroupIdsWithDueRecurring(nowIso, page) {
       const now = new Date(nowIso).getTime()
-      return Array.from(groups.values())
+      const due = Array.from(groups.values())
         .filter(
           (group) =>
             !group.deletedAt &&
@@ -542,6 +682,10 @@ export function createMemoryRepository(
             ),
         )
         .map((group) => group.id)
+        .sort()
+      return page
+        ? due.filter((id) => id > page.after).slice(0, page.limit)
+        : due
     },
     async prunePinAttempts(beforeMs) {
       let removed = 0
@@ -564,6 +708,9 @@ export function createMemoryRepository(
         : 0
       if (Date.now() - previous < minIntervalMs) return
       group.lastSeenAt = seenAt
+    },
+    async bumpLastSeenMany(ids, seenAt, minIntervalMs) {
+      for (const id of ids) await this.bumpLastSeen(id, seenAt, minIntervalMs)
     },
     async getPinAttempt(groupId, clientKey) {
       return pinAttempts.get(`${groupId}:${clientKey}`) ?? null

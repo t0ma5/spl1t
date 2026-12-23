@@ -142,7 +142,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "PIN opsional 4–8 digit. Siapa pun dengan tautan tetap memerlukan PIN untuk mengakses grup pertama kali."
+      "description": "PIN opsional 6–8 digit. Siapa pun dengan tautan tetap memerlukan PIN untuk mengakses grup pertama kali."
     }
   },
   "ExpenseForm": {

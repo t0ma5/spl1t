@@ -11,7 +11,6 @@ jest.mock('../lib/db/client', () =>
   jest.requireActual('./api-test-helper').testD1Client(),
 )
 
-import { cleanupExpiredGroups } from '@/lib/api'
 import { setRepositoryForTests } from '@/lib/db'
 import { d1Repository } from '@/lib/db/d1'
 import { appendGroupImportChunk } from '@/lib/group-import'
@@ -27,6 +26,7 @@ import {
   runGroupImport,
   type ImportApi,
 } from '@/lib/import-client'
+import { cleanupExpiredGroups } from '@/lib/jobs/cleanup'
 import { groupImportSchema, IMPORT_MAX_EXPENSES } from '@/lib/schemas'
 import { parseSplitwiseCsv } from '@/lib/splitwise-import'
 import {

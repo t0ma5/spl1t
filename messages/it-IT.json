@@ -136,7 +136,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "PIN opzionale di 4–8 cifre. Chiunque abbia il link ha comunque bisogno di un PIN per accedere al gruppo la prima volta."
+      "description": "PIN opzionale di 6–8 cifre. Chiunque abbia il link ha comunque bisogno di un PIN per accedere al gruppo la prima volta."
     }
   },
   "ExpenseForm": {

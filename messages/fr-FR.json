@@ -142,7 +142,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "PIN optionnel de 4 à 8 chiffres. Toute personne disposant du lien a encore besoin d’un PIN pour accéder au groupe la première fois."
+      "description": "PIN optionnel de 6 à 8 chiffres. Toute personne disposant du lien a encore besoin d’un PIN pour accéder au groupe la première fois."
     }
   },
   "ExpenseForm": {

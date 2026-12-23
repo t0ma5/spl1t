@@ -24,7 +24,7 @@ export default function HomePage() {
               <Link href="/groups">{t('Homepage.button.groups')}</Link>
             </Button>
             <Button asChild variant="secondary">
-              <Link href="https://github.com/t0ma5/spli7">
+              <Link href="https://github.com/t0ma5/spl1t">
                 <Github className="w-4 h-4 mr-2" />
                 {t('Homepage.button.github')}
               </Link>

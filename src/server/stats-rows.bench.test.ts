@@ -42,7 +42,6 @@ import {
   getTotalGroupSpending,
 } from '@/lib/totals'
 import { db, migrate } from '@/server/api-test-helper'
-import { handleExportJson } from '@/server/export'
 import { handleApi } from '@/server/handler'
 import { TEST_PIN_SECRET } from '@/server/test-request'
 import { handleTrpc } from '@/server/trpc'
@@ -318,11 +317,12 @@ describe('cost of a stats page', () => {
         // expenses.recurring.get loads the same rows as the list.
         ['activities.list', [trpcPath('groups.activities.list', g)]],
         [
-          'export JSON',
-          [
-            '/api/groups/g/export/json',
-            { handler: handleExportJson, params: g },
-          ],
+          'export, first page of expenses',
+          [trpcPath('groups.export.rows', { ...g, part: 'expenses' })],
+        ],
+        [
+          'export, first page of activities',
+          [trpcPath('groups.export.rows', { ...g, part: 'activities' })],
         ],
       ]
       const lines = []

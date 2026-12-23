@@ -34,7 +34,7 @@ type Props = {
 const MAX_EDGE = 2000
 /** What the user may pick; the upload itself is the resized JPEG. */
 const MAX_SOURCE_SIZE = 25 * 1024 ** 2
-/** Matches the server's limit (below Vercel's 4.5 MB request cap). */
+/** Matches the server's limit (MAX_DOCUMENT_BYTES). */
 const MAX_UPLOAD_SIZE = 4 * 1024 ** 2
 
 async function resizeImage(
@@ -97,14 +97,12 @@ export function ExpenseDocumentsInput({
       setPending(true)
       const { blob, width, height } = await resizeImage(file)
       if (blob.size > MAX_UPLOAD_SIZE) throw new Error('Image still too large')
-      const body = new FormData()
-      body.set('file', blob, 'receipt.jpg')
-      body.set('width', String(width))
-      body.set('height', String(height))
-      const response = await fetch(`/api/groups/${groupId}/documents`, {
-        method: 'POST',
-        body,
-      })
+      // The body is the file itself, so the API can pass it on to storage
+      // as it arrives; a form would have to be read whole and taken apart.
+      const response = await fetch(
+        `/api/groups/${groupId}/documents?width=${width}&height=${height}`,
+        { method: 'POST', body: blob, credentials: 'include' },
+      )
       if (response.status === 507) {
         // Retrying cannot help, so no retry button.
         toast({

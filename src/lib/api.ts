@@ -15,22 +15,22 @@ import {
 } from '@/lib/db/repository'
 import {
   deleteDocumentBlobs,
-  deleteGroupDocuments,
   documentsConfigured,
   isGroupDocumentUrl,
 } from '@/lib/documents'
+import {
+  encodeExportPage,
+  EXPORT_ACTIVITY_PAGE_SIZE,
+  EXPORT_PAGE_SIZE,
+  type ExportHead,
+  type ExportPart,
+} from '@/lib/export-rows'
 import { isGroupUnlocked } from '@/lib/group-access'
 import {
-  INACTIVITY_MONTHS,
-  isImportRunning,
-  isInactive,
   isPastRecurrenceEnd,
-  isSoftDeleteExpired,
   MAX_RECURRING_GENERATIONS_PER_RUN,
-  monthsAgo,
   nextRecurringDate,
   PENDING_CREATE_DELETED_AT,
-  SOFT_DELETE_GRACE_DAYS,
   usesAnchorDay,
 } from '@/lib/group-lifecycle'
 import { forgetGroupMeta, peekGroupMeta, readGroupMeta } from '@/lib/group-meta'
@@ -526,7 +526,7 @@ export async function createExpense(
   if (expenseId !== undefined && !CLIENT_EXPENSE_ID.test(expenseId)) {
     throw new Error('Invalid expense id')
   }
-  // Without a document store (PORT.md step 5) nothing can have been uploaded.
+  // Without the receipts bucket nothing can have been uploaded.
   if (expenseFormValues.documents.length > 0 && !documentsConfigured()) {
     throw new Error('Receipt photos are not available')
   }
@@ -660,7 +660,7 @@ export async function updateExpense(
       existingExpense,
     )
     if (!documentsConfigured()) {
-      // No document store (PORT.md step 5): the rows of photos stored
+      // No receipts bucket: the rows of photos stored
       // elsewhere stay as they are, whatever the form sent.
       updated.documents = existingExpense.documents
     }
@@ -880,60 +880,20 @@ export async function restoreGroup(groupId: string) {
   )
 }
 
-/**
- * Hard-delete soft-deleted groups past grace, and soft-delete inactive groups
- * (24 months without mutating or viewing activity).
- */
-export async function cleanupExpiredGroups(now = new Date()) {
-  // Timestamps only: loading each group's expenses here would not scale.
-  const rows = await getRepository().listLifecycle()
-  const inactiveBefore = monthsAgo(INACTIVITY_MONTHS, now).toISOString()
-  let softDeleted = 0
-  let hardDeleted = 0
-
-  for (const group of rows) {
-    if (group.deletedAt) {
-      // An import whose chunks are still arriving looks long deleted.
-      if (isImportRunning(group, now)) continue
-      if (isSoftDeleteExpired(group.deletedAt, now)) {
-        await getRepository().delete(group.id)
-        await deleteGroupDocuments(group.id).catch((error) => {
-          console.error('cleanup: receipt delete failed', group.id, error)
-        })
-        hardDeleted += 1
-      }
-      continue
-    }
-
-    if (isInactive(group, now)) {
-      // Re-checked in the UPDATE, so a group touched since the listing stays.
-      const done = await getRepository().softDeleteIfInactive(
-        group.id,
-        now.toISOString(),
-        inactiveBefore,
-      )
-      if (done) softDeleted += 1
-    }
-  }
-
-  const prunedPinAttempts = await getRepository().prunePinAttempts(
-    now.getTime() - SOFT_DELETE_GRACE_DAYS * 24 * 60 * 60 * 1000,
-  )
-
-  return {
-    scanned: rows.length,
-    softDeleted,
-    hardDeleted,
-    prunedPinAttempts,
-    inactivityMonths: INACTIVITY_MONTHS,
-  }
-}
-
 export async function getCategories() {
   return SEEDED_CATEGORIES
 }
 
-export async function materializeDueRecurringExpenses(groupId: string) {
+/**
+ * Create the occurrences of a group that are due, at most `maxNew` of them:
+ * a group nobody opened for a long time would otherwise cost one call far
+ * more CPU than it may use. What is left stays due and is created by the
+ * next call. Returns how many were created.
+ */
+export async function materializeDueRecurring(
+  groupId: string,
+  maxNew = MAX_RECURRING_GENERATIONS_PER_RUN,
+): Promise<number> {
   const now = new Date()
   const utcNow = new Date(
     Date.UTC(
@@ -945,58 +905,48 @@ export async function materializeDueRecurringExpenses(groupId: string) {
     ),
   )
   const nowIso = utcNow.toISOString()
-  // One cheap check for all the reads of a request (list, balances, …).
-  return memoInRequest(`recurring:${groupId}`, async () => {
-    if (!(await getRepository().hasDueRecurring(groupId, nowIso))) {
-      return false
-    }
-    try {
-      return await withExpenseWrite(groupId, async (meta) => {
-        // Only the due expenses are loaded, not the group: a large group
-        // would not fit the CPU time of one request.
-        const due = await getRepository().listDueRecurringExpenses(
-          groupId,
-          nowIso,
-        )
-        const { inserted, updated } = createRecurringExpenses(groupId, due)
-        return {
-          value: inserted.length > 0,
-          skip: inserted.length === 0,
-          mutation: {
-            insertExpenses: inserted,
-            upsertExpenses: updated,
-            // Generated copies are not user activity: touching
-            // lastActivityAt here would keep an abandoned group with a
-            // recurring expense alive forever.
-            lastActivityAt: meta.lastActivityAt ?? meta.createdAt,
-          },
-        }
-      })
-    } catch (error) {
-      // Deleted between the check and the write: nothing to create.
-      if (error instanceof Error && /^Invalid group ID/.test(error.message)) {
-        return false
+  if (!(await getRepository().hasDueRecurring(groupId, nowIso))) return 0
+  try {
+    return await withExpenseWrite(groupId, async (meta) => {
+      // Only the due expenses are loaded, not the group: a large group
+      // would not fit the CPU time of one request.
+      const due = await getRepository().listDueRecurringExpenses(
+        groupId,
+        nowIso,
+      )
+      const { inserted, updated } = createRecurringExpenses(
+        groupId,
+        due,
+        maxNew,
+      )
+      return {
+        value: inserted.length,
+        skip: inserted.length === 0,
+        mutation: {
+          insertExpenses: inserted,
+          upsertExpenses: updated,
+          // Generated copies are not user activity: touching
+          // lastActivityAt here would keep an abandoned group with a
+          // recurring expense alive forever.
+          lastActivityAt: meta.lastActivityAt ?? meta.createdAt,
+        },
       }
-      throw error
+    })
+  } catch (error) {
+    // Deleted between the check and the write: nothing to create.
+    if (error instanceof Error && /^Invalid group ID/.test(error.message)) {
+      return 0
     }
-  })
+    throw error
+  }
 }
 
-export async function materializeAllDueRecurringExpenses() {
-  const ids = await getRepository().listGroupIdsWithDueRecurring(
-    new Date().toISOString(),
+export async function materializeDueRecurringExpenses(groupId: string) {
+  // One cheap check for all the reads of a request (list, balances, …).
+  return memoInRequest(
+    `recurring:${groupId}`,
+    async () => (await materializeDueRecurring(groupId)) > 0,
   )
-  let updated = 0
-  let failed = 0
-  for (const id of ids) {
-    try {
-      if (await materializeDueRecurringExpenses(id)) updated += 1
-    } catch (error) {
-      failed += 1
-      console.error('recurring: group failed', id, error)
-    }
-  }
-  return { scanned: ids.length, updated, failed }
 }
 
 export async function getGroupExpenses(
@@ -1107,6 +1057,69 @@ export async function getGroupBalances(groupId: string): Promise<Balances> {
   return balancesFromRows(sumExpenseBalances(expenses))
 }
 
+/** Groups whose ledger one "My groups" call may fill; see below. */
+const USER_BALANCE_FILLS = 3
+
+/**
+ * One participant's balance in each of several groups, for the total on the
+ * "My groups" page. ONE database read whatever the number of groups, where
+ * it was three per group. A group with a PIN is left out unless this browser
+ * unlocked it; so is a deleted group and a participant that is not in its
+ * group.
+ *
+ * Two things the per-group way did are bounded here. A group whose ledger is
+ * not filled (only a restore that skipped the fill leaves one) is computed
+ * the slow way for the first three, which also fills them; the others are
+ * left out of this answer. And recurring expenses that became due are not
+ * created by this call: the daily job and opening the group do that.
+ */
+export async function getUserBalances(
+  pairs: { groupId: string; participantId: string }[],
+) {
+  const rows = await getRepository().listUserBalances(pairs)
+  const balances = []
+  const seen: string[] = []
+  let fills = 0
+  for (const row of rows) {
+    if (row.pinHash && !(await isGroupUnlocked(row.groupId, row.pinHash))) {
+      continue
+    }
+    let amount = Math.round(row.paid) - Math.round(row.owed)
+    if (!row.ready) {
+      if (fills >= USER_BALANCE_FILLS) continue
+      fills += 1
+      amount =
+        (await getGroupBalances(row.groupId))[row.participantId]?.total ?? 0
+    }
+    if (
+      !row.lastSeenAt ||
+      Date.now() - new Date(row.lastSeenAt).getTime() >= LAST_SEEN_INTERVAL_MS
+    ) {
+      seen.push(row.groupId)
+    }
+    balances.push({
+      groupId: row.groupId,
+      groupName: row.groupName,
+      currency: row.currency,
+      currencyCode: row.currencyCode,
+      participantId: row.participantId,
+      participantName: row.participantName,
+      amount,
+    })
+  }
+  if (seen.length > 0) {
+    // One write for all of them, after the response.
+    afterResponse(() =>
+      getRepository().bumpLastSeenMany(
+        Array.from(new Set(seen)),
+        new Date().toISOString(),
+        LAST_SEEN_INTERVAL_MS,
+      ),
+    )
+  }
+  return balances
+}
+
 export async function getGroupExpenseCount(groupId: string) {
   return getRepository().countExpenses(groupId)
 }
@@ -1131,6 +1144,32 @@ export async function getGroupStatsRows(
       header: !after,
     }),
     STATS_PAGE_SIZE,
+  )
+}
+
+/**
+ * One page of the rows the browser builds the export file from, as the text
+ * the API answers with (src/lib/export-rows.ts). A deleted group has none,
+ * as before: its export would be misleading.
+ */
+export async function getGroupExportRows(
+  groupId: string,
+  part: ExportPart,
+  after?: ExpenseListCursor | ActivityListCursor,
+) {
+  const group = await readGroupMeta(groupId)
+  const pageSize =
+    part === 'expenses' ? EXPORT_PAGE_SIZE : EXPORT_ACTIVITY_PAGE_SIZE
+  if (!group || group.deletedAt) return encodeExportPage(null, pageSize)
+  touchLastSeen(groupId, group.lastSeenAt)
+  return encodeExportPage(
+    await getRepository().listExportRows(groupId, {
+      part,
+      after,
+      length: pageSize,
+    }),
+    pageSize,
+    part === 'expenses' && !after ? exportHead(group) : undefined,
   )
 }
 
@@ -1353,6 +1392,7 @@ export async function logActivity(
 function createRecurringExpenses(
   groupId: string,
   due: Expense[],
+  maxNew: number,
 ): { inserted: Expense[]; updated: Expense[] } {
   const group = { id: groupId, expenses: due.slice() }
   const localDate = new Date()
@@ -1389,7 +1429,8 @@ function createRecurringExpenses(
 
     while (
       newExpenseDate < utcDateFromLocal &&
-      generations < MAX_RECURRING_GENERATIONS_PER_RUN
+      generations < MAX_RECURRING_GENERATIONS_PER_RUN &&
+      inserted.length < maxNew
     ) {
       // NONE never advances the date, so a stale link would copy the same day.
       const recurrenceRule = currentExpenseRecord.recurrenceRule
@@ -1510,17 +1551,8 @@ function createPayloadForNewRecurringExpenseLink(
   }
 }
 
-export async function getGroupForExport(groupId: string) {
-  const group = await readGroupMeta(groupId)
-  // Soft-deleted groups list no expenses, so an export would be misleading.
-  if (!group || group.deletedAt) return null
-  touchLastSeen(groupId, group.lastSeenAt)
-
-  const [expenses, activities] = await Promise.all([
-    getRepository().listExpenses(groupId),
-    getRepository().listActivities(groupId),
-  ])
-
+/** The group's own fields of the export file, in the file's order. */
+function exportHead(group: GroupMeta): ExportHead {
   return {
     // 5: expense tags as a sorted list of names.
     // 6: recurrenceInterval and recurrenceEndDate.
@@ -1537,6 +1569,27 @@ export async function getGroupForExport(groupId: string) {
       name: p.name,
       paymentMethods: p.paymentMethods ?? [],
     })),
+  }
+}
+
+/**
+ * The whole export file, built on the server. The app does not call this any
+ * more (the browser builds the file from `getGroupExportRows`); the tests
+ * keep it as the file the pages must add up to.
+ */
+export async function getGroupForExport(groupId: string) {
+  const group = await readGroupMeta(groupId)
+  // Soft-deleted groups list no expenses, so an export would be misleading.
+  if (!group || group.deletedAt) return null
+  touchLastSeen(groupId, group.lastSeenAt)
+
+  const [expenses, activities] = await Promise.all([
+    getRepository().listExpenses(groupId),
+    getRepository().listActivities(groupId),
+  ])
+
+  return {
+    ...exportHead(group),
     expenses: expenses
       .slice()
       .sort((a, b) => {

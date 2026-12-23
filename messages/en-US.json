@@ -152,13 +152,13 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "Optional 4–8 digit PIN. Anyone with the link still needs a PIN to access the group for the first time",
+      "description": "Optional 6–8 digit PIN. Anyone with the link still needs a PIN to access the group for the first time",
       "enabled": "A PIN is currently enabled for this group.",
       "current": "Current PIN",
       "set": "Set PIN",
       "new": "New PIN",
       "clear": "Remove PIN",
-      "formatHelp": "Use 4 to 8 digits. Leave blank to keep the current PIN."
+      "formatHelp": "Use 6 to 8 digits. Leave blank to keep the current PIN."
     },
     "Participants": {
       "title": "Participants",

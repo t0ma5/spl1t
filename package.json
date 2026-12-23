@@ -6,16 +6,19 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build && node scripts/ui-report.mjs",
     "build:api": "wrangler pages functions build --outdir .wrangler/functions-build --minify --metafile --compatibility-date 2026-12-01 --compatibility-flags nodejs_als && node scripts/bundle-report.mjs",
+    "build:jobs": "wrangler deploy --config jobs/wrangler.toml --dry-run --outdir .wrangler/jobs-build --minify",
     "preview": "npm run build && npm run db:migrate:local && wrangler pages dev dist --ip 127.0.0.1 --port 8788 --show-interactive-dev-session=false",
+    "jobs:dev": "wrangler dev --config jobs/wrangler.toml --test-scheduled --persist-to .wrangler/state --ip 127.0.0.1 --port 8789 --show-interactive-dev-session=false",
     "lint": "eslint .",
     "check-types": "tsc --noEmit",
-    "check-formatting": "prettier -c src",
-    "prettier": "prettier -w src",
-    "check": "npm run check-types && npm run lint && npm test && npm run build:api",
-    "deploy": "npm run build && npm run check && wrangler pages deploy dist --project-name spl1t --branch main",
+    "check-formatting": "prettier -c src jobs",
+    "prettier": "prettier -w src jobs",
+    "check": "npm run check-types && npm run lint && npm test && npm run build:api && npm run build:jobs",
+    "deploy": "npm run build && npm run check && npm run db:migrate:remote && wrangler pages deploy dist --project-name spl1t --branch main && wrangler deploy --config jobs/wrangler.toml --minify",
     "db:migrate:local": "wrangler d1 migrations apply spl1t --local",
     "db:migrate:remote": "wrangler d1 migrations apply spl1t --remote",
     "db:backup": "node scripts/backup-db.mjs",
+    "db:backup:download": "node scripts/download-backup.mjs",
     "db:restore": "node scripts/restore-db.mjs",
     "test": "jest",
     "generate-currency-data": "ts-node -T ./src/scripts/generateCurrencyData.ts"
@@ -47,7 +50,6 @@
     "@trpc/client": "^11.0.0-rc.586",
     "@trpc/react-query": "^11.19.0",
     "@trpc/server": "^11.0.0-rc.586",
-    "@vercel/blob": "^2.8.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -90,6 +92,7 @@
     "autoprefixer": "^10.6.1",
     "currency-list": "^1.0.8",
     "dotenv": "^16.6.1",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "eslint-plugin-import": "^2.32.0",
     "eslint-plugin-jsx-a11y": "^6.10.2",
@@ -112,9 +115,6 @@
   },
   "overrides": {
     "@swc/helpers": "0.5.23",
-    "@vercel/cli-config": {
-      "zod": "^4.6.6"
-    },
     "postcss-selector-parser": "^7.1.6"
   }
 }

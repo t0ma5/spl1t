@@ -133,7 +133,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "選用的 4–8 位數 PIN。持有連結的人第一次存取群組時仍需要 PIN。"
+      "description": "選用的 6–8 位數 PIN。持有連結的人第一次存取群組時仍需要 PIN。"
     }
   },
   "ExpenseForm": {

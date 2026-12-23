@@ -142,7 +142,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "任意の 4～8 桁 PIN。リンクを持つ人も、初回アクセス時には PIN が必要です。"
+      "description": "任意の 6～8 桁 PIN。リンクを持つ人も、初回アクセス時には PIN が必要です。"
     }
   },
   "ExpenseForm": {

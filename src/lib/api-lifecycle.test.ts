@@ -3,17 +3,13 @@ jest.mock('nanoid', () => {
   return { nanoid: () => `lc${++n}` }
 })
 
-import {
-  cleanupExpiredGroups,
-  createExpense,
-  createGroup,
-  getGroupIncludingDeleted,
-  materializeAllDueRecurringExpenses,
-} from '@/lib/api'
+import { createExpense, createGroup, getGroupIncludingDeleted } from '@/lib/api'
 import { setRepositoryForTests } from '@/lib/db'
 import { createMemoryRepository } from '@/lib/db/memory'
 import type { GroupRepository } from '@/lib/db/repository'
 import { PENDING_CREATE_DELETED_AT } from '@/lib/group-lifecycle'
+import { cleanupExpiredGroups } from '@/lib/jobs/cleanup'
+import { materializeAllDueRecurringExpenses } from '@/lib/jobs/recurring'
 import type { GroupDocument } from '@/lib/kv/types'
 
 function group(

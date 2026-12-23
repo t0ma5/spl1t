@@ -13,6 +13,7 @@ import { MAX_GROUPS_PER_QUERY } from '@/lib/group-query-limits'
 import { readActiveUser } from '@/lib/hooks'
 import { cn, formatCurrency, getCurrencyFromGroup } from '@/lib/utils'
 import { trpc } from '@/trpc/client'
+import type { UserBalance } from '@/trpc/routers/groups/balances/forUser.procedure'
 import { useEffect, useState } from 'react'
 import { useLocale, useTranslations } from 'use-intl'
 
@@ -88,8 +89,14 @@ function GlobalBalanceCardInner({
     )
   }
 
+  // The rows come as text; an answer kept from before that holds the rows.
+  const balances = (
+    typeof data.balances === 'string'
+      ? JSON.parse(data.balances)
+      : data.balances
+  ) as UserBalance[]
   const byCurrency = new Map<string, CurrencyBalance>()
-  for (const balance of data.balances) {
+  for (const balance of balances) {
     const currency = getCurrencyFromGroup(balance)
     const key = currency.code || `custom:${currency.symbol}`
     const existing = byCurrency.get(key)

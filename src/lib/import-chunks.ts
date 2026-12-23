@@ -33,6 +33,15 @@ export const IMPORT_CHUNK_MAX_EXPENSES = 50
 export const IMPORT_CHUNK_ACTIVITIES = 100
 export const IMPORT_CHUNK_MAX_ACTIVITIES = 200
 
+/**
+ * Receipt photos the server copies for one chunk. A copy is three database
+ * writes and two calls to the store, and a request may make 50 of each. The
+ * weight below makes the browser send three a chunk; photos past six on one
+ * chunk are left out.
+ */
+export const IMPORT_CHUNK_MAX_DOCUMENTS = 6
+export const IMPORT_DOCUMENT_WEIGHT = 30
+
 /** A request body larger than this is refused before it is parsed. */
 export const API_MAX_BODY_BYTES = 256 * 1024
 
@@ -42,12 +51,15 @@ export function importExpenseWeight(expense: {
   paidBy?: unknown[]
   paidFor: unknown[]
   tags?: unknown[]
+  documents?: unknown[]
 }): number {
   return (
     1 +
     (expense.paidBy?.length ?? 1) +
     expense.paidFor.length +
-    2 * (expense.tags?.length ?? 0)
+    2 * (expense.tags?.length ?? 0) +
+    IMPORT_DOCUMENT_WEIGHT *
+      Math.min(expense.documents?.length ?? 0, IMPORT_CHUNK_MAX_DOCUMENTS)
   )
 }
 

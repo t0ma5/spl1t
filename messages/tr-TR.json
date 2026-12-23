@@ -133,7 +133,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "İsteğe bağlı 4–8 haneli PIN. Bağlantısı olan herkes grubuna ilk erişimde yine de bir PIN gerektirir."
+      "description": "İsteğe bağlı 6–8 haneli PIN. Bağlantısı olan herkes grubuna ilk erişimde yine de bir PIN gerektirir."
     }
   },
   "ExpenseForm": {

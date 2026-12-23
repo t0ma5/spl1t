@@ -1,12 +1,13 @@
 import { env } from './env'
 
 /**
- * Flags of the build (VITE_*, see env.ts). Receipt photos stay off until the
- * API has a document store again (PORT.md step 5, R2).
+ * Flags of the build (VITE_*, see env.ts). Receipt photos are on: the API
+ * keeps them in R2. A deployment without the RECEIPTS bucket refuses the
+ * upload, and the form says that it failed.
  */
 export function getRuntimeFeatureFlags() {
   return {
-    enableExpenseDocuments: false,
+    enableExpenseDocuments: true,
     enableReceiptExtract: env.ENABLE_RECEIPT_EXTRACT,
     enableCategoryExtract: env.ENABLE_CATEGORY_EXTRACT,
   }

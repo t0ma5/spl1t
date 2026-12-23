@@ -134,7 +134,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "Volitelný 4–8místný PIN. Kdokoli s odkazem stále potřebuje PIN při prvním přístupu ke skupině."
+      "description": "Volitelný 6–8místný PIN. Kdokoli s odkazem stále potřebuje PIN při prvním přístupu ke skupině."
     }
   },
   "ExpenseForm": {

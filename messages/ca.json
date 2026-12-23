@@ -142,7 +142,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "PIN opcional de 4–8 dígits. Qui tingui l’enllaç encara necessita un PIN per accedir al grup la primera vegada."
+      "description": "PIN opcional de 6–8 dígits. Qui tingui l’enllaç encara necessita un PIN per accedir al grup la primera vegada."
     }
   },
   "ExpenseForm": {

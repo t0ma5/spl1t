@@ -1,0 +1,30 @@
+# The daily jobs: recurring expenses, cleanup, orphan receipts, the backup
+# (src/lib/jobs). A Worker of its own because Pages Functions have no cron.
+# It has no address: nothing can call it but its own trigger.
+name = "spl1t-jobs"
+main = "index.ts"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_als"]
+workers_dev = false
+preview_urls = false
+
+# One of the 5 triggers the account has. Every 2 minutes from 00:00 to 05:58
+# UTC: 180 runs a night, each a small slice (about 5 ms of CPU, under 30
+# calls to D1 and R2). Once the day's work is done a run is two database
+# queries. What a night does not finish, the next one goes on with.
+[triggers]
+crons = ["*/2 0-5 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "spl1t"
+database_id = "41a44c89-54ce-4761-887a-9a1e6408403c"
+migrations_dir = "../migrations"
+
+[[r2_buckets]]
+binding = "RECEIPTS"
+bucket_name = "spl1t-receipts"
+
+[[r2_buckets]]
+binding = "BACKUPS"
+bucket_name = "spl1t-backups"

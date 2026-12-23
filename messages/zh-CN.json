@@ -141,7 +141,7 @@
     },
     "PinField": {
       "title": "Group PIN",
-      "description": "可选的 4–8 位 PIN。持有链接的人首次访问群组时仍需要 PIN。"
+      "description": "可选的 6–8 位 PIN。持有链接的人首次访问群组时仍需要 PIN。"
     }
   },
   "ExpenseForm": {

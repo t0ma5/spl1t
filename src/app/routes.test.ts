@@ -31,10 +31,16 @@ function ruleMatches(rule: Rule, pathname: string): boolean {
   return rule.from === pathname
 }
 
-/** How Pages matches a `_routes.json` pattern. */
+/**
+ * How Pages matches a `_routes.json` pattern: the whole path, with a `*`
+ * anywhere standing for any text, slashes included.
+ */
 function routeMatches(pattern: string, pathname: string): boolean {
-  if (pattern.endsWith('/*')) return pathname.startsWith(pattern.slice(0, -1))
-  return pattern === pathname
+  const source = pattern
+    .split('*')
+    .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+    .join('.*')
+  return new RegExp(`^${source}$`).test(pathname)
 }
 
 const rules = parseRedirects(read('public/_redirects'))
@@ -219,9 +225,23 @@ describe('static/_routes.json', () => {
           .slice(join(root, 'functions').length + 1)
           .replace(/\\/g, '/')
           .replace(/\.ts$/, '')
+          .replace(/\/index$/, '')
           .replace(/\[\w+\]/g, 'abc')
       expect([pathname, runsFunction(pathname)]).toEqual([pathname, true])
     }
+  })
+
+  it('starts one for a receipt photo, and for nothing else of a group', () => {
+    expect(runsFunction('/api/groups/Xy_z-123/documents')).toBe(true)
+    expect(runsFunction('/api/groups/Xy_z-123/documents/abc')).toBe(true)
+    for (const pathname of [
+      '/api/groups',
+      '/api/groups/Xy_z-123',
+      '/api/groups/Xy_z-123/export/json',
+      '/api/groups/Xy_z-123/documentsx',
+      '/groups/Xy_z-123/documents',
+    ])
+      expect([pathname, runsFunction(pathname)]).toEqual([pathname, false])
   })
 
   it('has no middleware and no catch-all Function', () => {
@@ -237,6 +257,50 @@ describe('static/_routes.json', () => {
       expect(name.startsWith('_middleware')).toBe(false)
       expect(name.includes('[[')).toBe(false)
     }
+  })
+})
+
+describe('public/sw.js', () => {
+  // The service worker answers a navigation to an app address with the
+  // cached index.html. If it took more addresses for the app than
+  // `_redirects` does, an address that is a 404 online would open the app
+  // offline; if fewer, a page of the app would not open offline.
+  const source = /function isAppRoute\(pathname\) \{[\s\S]*?\n\}/.exec(
+    read('public/sw.js'),
+  )?.[0]
+  const isAppRoute = new Function(`${source}; return isAppRoute`)() as (
+    pathname: string,
+  ) => boolean
+
+  it('takes the same addresses for the app as _redirects', () => {
+    expect(source).toBeDefined()
+    const served = (pathname: string) =>
+      // index.html itself needs no rule.
+      pathname === '/' || pathname === '/index.html' || rewritten(pathname)
+    const pathnames = [
+      ...routes.map((route) => example(route.path)),
+      '/',
+      '/index.html',
+      '/groups',
+      '/groups/',
+      '/groups/Xy_z-123/nope',
+      '/groupsx',
+      '/group',
+      '/nope',
+      '/api/trpc/groups.get',
+      '/api/groups/Xy_z-123/documents/abc',
+      '/assets/index-abc123.js',
+      '/sw.js',
+      '/404.html',
+      '/manifest.webmanifest',
+      '/logo/128x128.png',
+      ...readdirSync(join(root, 'public')).map((name) => `/${name}`),
+    ]
+    for (const pathname of pathnames)
+      expect([pathname, isAppRoute(pathname)]).toEqual([
+        pathname,
+        served(pathname),
+      ])
   })
 })
 

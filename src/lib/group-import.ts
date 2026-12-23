@@ -1,6 +1,14 @@
 import { getRepository } from '@/lib/db'
+import {
+  copyDocumentToGroup,
+  documentsConfigured,
+  parseDocumentUrl,
+  reserveReceiptWrite,
+} from '@/lib/documents'
+import { assertExportAccess } from '@/lib/group-access'
 import { PENDING_CREATE_DELETED_AT } from '@/lib/group-lifecycle'
 import {
+  IMPORT_CHUNK_MAX_DOCUMENTS,
   IMPORT_CHUNK_MAX_WEIGHT,
   importExpenseWeight,
   type ImportChunkValues,
@@ -149,13 +157,53 @@ function chunkExpenses(
         participantId,
         shares,
       })),
-      // Receipt photos are not copied: there is no document store yet
-      // (PORT.md step 5).
+      // Filled in by copyChunkDocuments: receipts are copied, not shared.
       documents: [],
       // An imported series does not keep recurring, as before.
       recurringExpenseLink: null,
     }
   })
+}
+
+/**
+ * Copy the receipt photos of a chunk into the new group. Only photos of this
+ * app are copied, and only out of a group this request may read: an export
+ * file names the photos of its group, and a made-up file could name those
+ * of any other. Anything else (old S3 links, a deleted group, no room left)
+ * is dropped: the expenses matter more than their photos.
+ */
+async function copyChunkDocuments(
+  chunk: ImportChunkValues,
+  expenses: Expense[],
+) {
+  if (!documentsConfigured()) return
+  let budget = IMPORT_CHUNK_MAX_DOCUMENTS
+  const readable = new Map<string, boolean>()
+  for (let index = 0; index < chunk.expenses.length; index++) {
+    for (const document of chunk.expenses[index].documents) {
+      if (budget <= 0) return
+      const source = parseDocumentUrl(document.url)
+      if (!source) continue
+      let allowed = readable.get(source.groupId)
+      if (allowed === undefined) {
+        allowed = await assertExportAccess(source.groupId)
+        readable.set(source.groupId, allowed)
+      }
+      if (!allowed) continue
+      budget -= 1
+      if (!(await reserveReceiptWrite(chunk.groupId))) return
+      const id = randomId()
+      const url = await copyDocumentToGroup(document.url, chunk.groupId, id)
+      if (!url) continue
+      expenses[index].documents.push({
+        id,
+        url,
+        width: document.width,
+        height: document.height,
+        expenseId: expenses[index].id,
+      })
+    }
+  }
 }
 
 /**
@@ -203,6 +251,7 @@ export async function appendGroupImportChunk(chunk: ImportChunkValues) {
 
   const participantIds = new Set(state.participantIds)
   const expenses = chunkExpenses(chunk.groupId, chunk, participantIds)
+  await copyChunkDocuments(chunk, expenses)
   const knownExpenseIds = new Set(state.knownExpenseIds)
   inChunk.forEach((id) => knownExpenseIds.add(id))
   const activities: Activity[] = chunk.activities.map((activity) => ({

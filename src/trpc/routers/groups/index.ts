@@ -7,6 +7,7 @@ import {
   softDeleteGroupProcedure,
 } from '@/trpc/routers/groups/delete.procedure'
 import { groupExpensesRouter } from '@/trpc/routers/groups/expenses'
+import { groupExportRouter } from '@/trpc/routers/groups/export'
 import { getGroupProcedure } from '@/trpc/routers/groups/get.procedure'
 import { groupImportRouter } from '@/trpc/routers/groups/import.procedure'
 import { groupStatsRouter } from '@/trpc/routers/groups/stats'
@@ -23,6 +24,7 @@ export const groupsRouter = createTRPCRouter({
   expenses: groupExpensesRouter,
   balances: groupBalancesRouter,
   stats: groupStatsRouter,
+  export: groupExportRouter,
   activities: activitiesRouter,
   tags: listGroupTagsProcedure,
   deleteTag: deleteGroupTagProcedure,

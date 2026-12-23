@@ -13,3 +13,8 @@ binding = "DB"
 database_name = "spl1t"
 database_id = "41a44c89-54ce-4761-887a-9a1e6408403c"
 migrations_dir = "migrations"
+
+# Receipt photos. Private: only the Functions read it, through this binding.
+[[r2_buckets]]
+binding = "RECEIPTS"
+bucket_name = "spl1t-receipts"

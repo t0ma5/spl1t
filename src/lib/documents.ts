@@ -1,9 +1,13 @@
 import { getRepository } from '@/lib/db'
+import { getD1 } from '@/lib/db/client'
 
 /**
- * Receipt photos live in an object store under `receipts/{groupId}/{docId}`.
- * Pages never see store URLs: an expense stores the app route below, which
- * checks group access (PIN) before streaming.
+ * Receipt photos live in a private R2 bucket under
+ * `receipts/{groupId}/{docId}`. Pages never see the bucket: an expense
+ * stores the app route below, which checks group access (PIN) before
+ * streaming. Every object has a row in `receipt_files`, written before the
+ * object and removed after it: the caps and the cleanup read that table and
+ * never list the bucket.
  */
 const DOC_ID = /^[A-Za-z0-9_-]{21}$/
 const GROUP_ID = /^[A-Za-z0-9_-]{1,64}$/
@@ -13,32 +17,53 @@ const DOCUMENT_URL =
 export const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 
 /**
- * Caps from the Vercel Blob store of spli7 (1 GB and 2,000 writes a month).
- * PORT.md step 5 sets them again for R2.
+ * R2's free plan has 10 GB and a million writes a month for the whole
+ * account, the backups bucket and every other project included. Past it the
+ * account is billed or blocked, so receipts stop well before.
  */
 export const MAX_GROUP_RECEIPT_BYTES = 100 * 1024 * 1024
-export const MAX_STORE_BYTES = 850 * 1024 * 1024
+export const MAX_STORE_BYTES = 8 * 1024 * 1024 * 1024
 const WRITE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
 const WRITE_LOCK_MS = 24 * 60 * 60 * 1000
 /** New receipts per group in 30 days. */
 export const MAX_GROUP_RECEIPT_WRITES = 200
-/** New receipts in 30 days, all groups. An upload costs two operations. */
-export const MAX_STORE_RECEIPT_WRITES = 700
+/** New receipts in 30 days, all groups. An upload is one write. */
+export const MAX_STORE_RECEIPT_WRITES = 20_000
 
 export const DOCUMENT_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const
+export type DocumentType = (typeof DOCUMENT_TYPES)[number]
+
+export type StoredDocument = {
+  /** Null when the caller's copy is still good (`ifNoneMatch`). */
+  body: ReadableStream<Uint8Array> | null
+  size: number
+  contentType: string
+  /** With its quotes, as an `ETag` header has it. */
+  etag: string
+}
 
 /**
  * Where receipt photos are stored. This is the one place the API touches
- * object storage, so the Function bundle holds no storage SDK. PORT.md step 5
- * passes an R2 implementation to setDocumentStore() next to setD1Binding().
+ * object storage, so the logic runs on a plain map in tests. Bodies are
+ * streams on both sides: a photo is never held in memory.
  */
 export type DocumentStore = {
+  put(
+    pathname: string,
+    body: ReadableStream<Uint8Array>,
+    options: { size: number; contentType: string },
+  ): Promise<void>
+  /** Null when there is no such object. */
+  get(
+    pathname: string,
+    options?: { ifNoneMatch?: string | null },
+  ): Promise<StoredDocument | null>
   delete(pathnames: string[]): Promise<void>
-  /** Delete everything under `prefix`; the number of objects removed. */
-  deletePrefix(prefix: string): Promise<number>
-  copy(fromPathname: string, toPathname: string): Promise<void>
-  /** Size of every object in the store, by pathname. */
-  sizes(): Promise<Map<string, number>>
+  /** One page of the objects under `receipts/`, in the store's own order. */
+  list(options: { cursor?: string; limit: number }): Promise<{
+    objects: { pathname: string; size: number; uploadedAt: string }[]
+    cursor?: string
+  }>
 }
 
 // Like the D1 binding, a store is the same for every request of the isolate.
@@ -48,7 +73,11 @@ export function setDocumentStore(store: DocumentStore | null) {
   documentStore = store
 }
 
-/** False until a store is set: no uploads, and stored photos stay where they are. */
+export function getDocumentStore(): DocumentStore | null {
+  return documentStore
+}
+
+/** False without a store: no uploads, and stored photos stay where they are. */
 export function documentsConfigured(): boolean {
   return documentStore !== null
 }
@@ -58,6 +87,19 @@ export function documentPathname(groupId: string, docId: string): string {
     throw new Error('Invalid document reference')
   }
   return `receipts/${groupId}/${docId}`
+}
+
+/** The group and document of an object in the store; null for anything else. */
+export function parseDocumentPathname(
+  pathname: string,
+): { groupId: string; docId: string } | null {
+  const [folder, groupId, docId, ...rest] = pathname.split('/')
+  return folder === 'receipts' &&
+    rest.length === 0 &&
+    GROUP_ID.test(groupId ?? '') &&
+    DOC_ID.test(docId ?? '')
+    ? { groupId, docId }
+    : null
 }
 
 export function documentUrl(groupId: string, docId: string): string {
@@ -76,10 +118,11 @@ export function isGroupDocumentUrl(url: string, groupId: string): boolean {
   return parseDocumentUrl(url)?.groupId === groupId
 }
 
+/** Bytes of a file that `sniffImageType` needs to see. */
+export const SNIFF_BYTES = 12
+
 /** Image type from the first bytes, so a renamed file cannot pass as a photo. */
-export function sniffImageType(
-  bytes: Uint8Array,
-): (typeof DOCUMENT_TYPES)[number] | null {
+export function sniffImageType(bytes: Uint8Array): DocumentType | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return 'image/jpeg'
   }
@@ -122,29 +165,113 @@ export async function reserveReceiptWrite(groupId: string): Promise<boolean> {
   )
 }
 
-/** Size of every object in the store, by pathname. Empty without a store. */
-export async function readDocumentSizes(): Promise<Map<string, number>> {
-  return documentStore ? documentStore.sizes() : new Map()
+export type DocumentRef = { groupId: string; docId: string }
+
+const refsJson = (refs: DocumentRef[]) =>
+  JSON.stringify(refs.map(({ groupId, docId }) => [groupId, docId]))
+
+/**
+ * Book `bytes` for a new receipt, if the group and the store have room. One
+ * statement decides and writes, so two uploads at once cannot both take the
+ * last room. Photos that were uploaded and never saved on an expense count
+ * until the cleanup removes them.
+ */
+export async function reserveReceiptSpace(
+  groupId: string,
+  docId: string,
+  bytes: number,
+): Promise<boolean> {
+  const db = await getD1()
+  const [inserted] = await db.batch([
+    db
+      .prepare(
+        `INSERT INTO receipt_files (group_id, doc_id, bytes, created_at)
+         SELECT ?1, ?2, ?3, ?4
+         WHERE (SELECT IFNULL(SUM(bytes), 0) FROM receipt_files
+                WHERE group_id = ?1) + ?3 <= ?5
+           AND (SELECT CAST(value AS INTEGER) FROM app_state
+                WHERE key = 'receipt_bytes') + ?3 <= ?6`,
+      )
+      .bind(
+        groupId,
+        docId,
+        bytes,
+        new Date().toISOString(),
+        MAX_GROUP_RECEIPT_BYTES,
+        MAX_STORE_BYTES,
+      ),
+    // changes() is the insert's: the total moves only when a row was added.
+    db
+      .prepare(
+        `UPDATE app_state SET value = CAST(value AS INTEGER) + ?1
+         WHERE key = 'receipt_bytes' AND changes() > 0`,
+      )
+      .bind(bytes),
+  ])
+  return inserted.meta.changes === 1
+}
+
+/** Forget rows of `receipt_files`, and take their bytes off the total. */
+export async function releaseReceiptFiles(refs: DocumentRef[]): Promise<void> {
+  if (refs.length === 0) return
+  const db = await getD1()
+  const json = refsJson(refs)
+  const match = `SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+                 FROM json_each(?1)`
+  await db.batch([
+    db
+      .prepare(
+        `UPDATE app_state SET value = MAX(0, CAST(value AS INTEGER) - (
+           SELECT IFNULL(SUM(bytes), 0) FROM receipt_files
+           WHERE (group_id, doc_id) IN (${match})))
+         WHERE key = 'receipt_bytes'`,
+      )
+      .bind(json),
+    db
+      .prepare(
+        `DELETE FROM receipt_files WHERE (group_id, doc_id) IN (${match})`,
+      )
+      .bind(json),
+  ])
+}
+
+/** Delete objects, then their rows: a row without an object is found again. */
+export async function deleteDocuments(refs: DocumentRef[]): Promise<void> {
+  if (refs.length === 0 || !documentStore) return
+  await documentStore.delete(
+    refs.map(({ groupId, docId }) => documentPathname(groupId, docId)),
+  )
+  await releaseReceiptFiles(refs)
 }
 
 /**
- * Bytes a group may still add. Counts what is in the store, so photos that
- * were uploaded but never saved on an expense count too.
+ * Store a receipt whose room is booked (`reserveReceiptSpace`). If the store
+ * fails the booking is given back.
  */
-export function receiptSpaceLeft(
-  sizes: Map<string, number>,
+export async function storeDocument(
   groupId: string,
-): number {
-  let total = 0
-  let group = 0
-  sizes.forEach((size, pathname) => {
-    total += size
-    if (pathname.startsWith(`receipts/${groupId}/`)) group += size
-  })
-  return Math.max(
-    0,
-    Math.min(MAX_GROUP_RECEIPT_BYTES - group, MAX_STORE_BYTES - total),
-  )
+  docId: string,
+  body: ReadableStream<Uint8Array>,
+  options: { size: number; contentType: string },
+): Promise<void> {
+  if (!documentStore) throw new Error('No document store')
+  try {
+    await documentStore.put(documentPathname(groupId, docId), body, options)
+  } catch (error) {
+    await releaseReceiptFiles([{ groupId, docId }]).catch(() => {})
+    throw error
+  }
+}
+
+export async function readDocument(
+  groupId: string,
+  docId: string,
+  ifNoneMatch?: string | null,
+): Promise<StoredDocument | null> {
+  if (!documentStore || !GROUP_ID.test(groupId) || !DOC_ID.test(docId)) {
+    return null
+  }
+  return documentStore.get(documentPathname(groupId, docId), { ifNoneMatch })
 }
 
 /**
@@ -152,39 +279,53 @@ export function receiptSpaceLeft(
  * store the photos stay, and the log says so: it is not a silent drop.
  */
 export async function deleteDocumentBlobs(urls: string[]): Promise<void> {
-  const pathnames = urls.flatMap((url) => {
+  const refs = urls.flatMap((url) => {
     const parsed = parseDocumentUrl(url)
-    return parsed ? [documentPathname(parsed.groupId, parsed.docId)] : []
+    return parsed ? [parsed] : []
   })
-  if (pathnames.length === 0) return
+  if (refs.length === 0) return
   if (!documentStore) {
     console.warn(
-      `documents: no store configured, ${pathnames.length} receipt photo(s) not deleted:`,
-      pathnames.join(', '),
+      `documents: no store configured, ${refs.length} receipt photo(s) not deleted:`,
+      refs.map((ref) => documentPathname(ref.groupId, ref.docId)).join(', '),
     )
     return
   }
   try {
-    await documentStore.delete(pathnames)
+    await deleteDocuments(refs)
   } catch (error) {
     console.error('documents: delete failed', error)
   }
 }
 
-export async function deleteGroupDocuments(groupId: string): Promise<number> {
-  if (!GROUP_ID.test(groupId)) return 0
-  if (!documentStore) {
-    console.warn(
-      `documents: no store configured, receipt photos of group ${groupId} not deleted`,
-    )
-    return 0
+/**
+ * Delete up to `limit` receipts of a group. `more` says whether some are
+ * left: a group with many photos takes several calls.
+ */
+export async function deleteGroupDocuments(
+  groupId: string,
+  limit = 500,
+): Promise<{ removed: number; more: boolean }> {
+  // Without a store there is nothing this deployment could have stored.
+  if (!GROUP_ID.test(groupId) || !documentStore) {
+    return { removed: 0, more: false }
   }
-  return documentStore.deletePrefix(`receipts/${groupId}/`)
+  const db = await getD1()
+  const { results } = await db
+    .prepare('SELECT doc_id FROM receipt_files WHERE group_id = ? LIMIT ?')
+    .bind(groupId, limit + 1)
+    .all<{ doc_id: string }>()
+  const refs = results
+    .slice(0, limit)
+    .map((row) => ({ groupId, docId: row.doc_id }))
+  await deleteDocuments(refs)
+  return { removed: refs.length, more: results.length > limit }
 }
 
 /**
- * Copy a receipt into another group (JSON import). Returns the new route URL,
- * or null when the source is not one of our receipts or cannot be read.
+ * Copy a receipt into another group (JSON import). Returns the new route
+ * URL, or null when the source is not one of our receipts, cannot be read,
+ * or the target has no room.
  */
 export async function copyDocumentToGroup(
   url: string,
@@ -194,12 +335,22 @@ export async function copyDocumentToGroup(
   const parsed = parseDocumentUrl(url)
   if (!parsed || !documentStore) return null
   try {
-    await documentStore.copy(
+    const source = await documentStore.get(
       documentPathname(parsed.groupId, parsed.docId),
-      documentPathname(toGroupId, newDocId),
     )
+    if (!source?.body) return null
+    if (!(await reserveReceiptSpace(toGroupId, newDocId, source.size))) {
+      await source.body.cancel()
+      return null
+    }
+    await storeDocument(toGroupId, newDocId, source.body, {
+      size: source.size,
+      contentType: source.contentType,
+    })
     return documentUrl(toGroupId, newDocId)
-  } catch {
+  } catch (error) {
+    // The import goes on without the photo; the log says why.
+    console.error('documents: copy failed', error)
     return null
   }
 }

@@ -13,6 +13,7 @@ jest.mock('../lib/db/client', () =>
 
 import { encodeExpenseCursor } from '@/lib/db/list-cursor'
 import { buildExpensesCsv, type CsvExportGroup } from '@/lib/export-csv'
+import { exportJsonFilename } from '@/lib/export-rows'
 import { hashGroupPinLegacy, hashGroupPinSpli7 } from '@/lib/group-pin'
 import { API_MAX_BODY_BYTES } from '@/lib/import-chunks'
 import {
@@ -369,10 +370,9 @@ describe('API', () => {
       })
       const open = await exportJson(group.groupId)
       expect(open.status).toBe(200)
-      expect(open.response.headers.get('content-disposition')).toMatch(
-        /^attachment; filename="Spliit Export - [0-9]{4}-[0-9]{2}-[0-9]{2}[.]json"$/,
+      expect(exportJsonFilename(new Date('2026-03-04T05:06:07Z'))).toBe(
+        'Spliit Export - 2026-03-04.json',
       )
-      expect(open.response.headers.get('cache-control')).toBe('no-store')
       expect(open.group().expenses).toHaveLength(1)
 
       const cookie = await setPin(group)

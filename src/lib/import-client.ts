@@ -1,5 +1,6 @@
 import {
   IMPORT_CHUNK_ACTIVITIES,
+  IMPORT_CHUNK_MAX_DOCUMENTS,
   IMPORT_CHUNK_MAX_EXPENSES,
   IMPORT_CHUNK_WEIGHT,
   importExpenseWeight,
@@ -12,6 +13,10 @@ import type * as z from 'zod'
 
 // Browser side of an import: the file is parsed and checked here, then sent
 // to the API as start, chunks, finish (src/lib/import-chunks.ts).
+
+// A receipt route of this app (src/lib/documents.ts, which is server code).
+const OWN_RECEIPT =
+  /^\/api\/groups\/[A-Za-z0-9_-]{1,64}\/documents\/[A-Za-z0-9_-]{21}$/
 
 type ChunkExpense = NonNullable<ImportChunkInput['expenses']>[number]
 type ChunkActivity = NonNullable<ImportChunkInput['activities']>[number]
@@ -130,6 +135,11 @@ export function planImportChunks(
       notes: expense.notes,
       // The wire format carries names, like the export file.
       tags: expense.tags.map((tag) => tag.name),
+      // Only this app's own receipts can be copied; the server checks that
+      // this browser may read the group they are in.
+      documents: expense.documents
+        .filter((document) => OWN_RECEIPT.test(document.url))
+        .slice(0, IMPORT_CHUNK_MAX_DOCUMENTS),
     }
   })
 

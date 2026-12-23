@@ -1,5 +1,7 @@
-// Dump every app table from D1 to backups/spl1t-backup-<date>.json, in the
-// same format as spli7 (spli7-backup-1), so either app's dump restores here.
+// Dump every app table from D1 to backups/spl1t-backup-<date>.json, by hand
+// and in one go, in the format scripts/restore-db.mjs reads (spli7-backup-1,
+// the same as spli7's). The daily backups are made by the jobs Worker
+// instead (src/lib/jobs/backup.ts) and fetched with download-backup.mjs.
 // Usage:
 //   node scripts/backup-db.mjs            the local database
 //   node scripts/backup-db.mjs --remote   the real one (needs wrangler login)

@@ -2,7 +2,8 @@
   "version": 1,
   "include": [
     "/api/trpc/*",
-    "/api/groups/*",
+    "/api/groups/*/documents",
+    "/api/groups/*/documents/*",
     "/api/exchange-rates",
     "/api/health",
     "/api/health/*"

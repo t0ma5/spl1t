@@ -5,6 +5,7 @@ import {
 import { getD1, type SqlDatabase, type SqlStatement } from '@/lib/db/client'
 import { diffGroupChildren } from '@/lib/db/group-patch'
 import type {
+  ActivityListCursor,
   ActivityListOptions,
   ExpenseListCursor,
   ExpenseListOptions,
@@ -13,6 +14,8 @@ import type {
   GroupRepository,
   GroupSummary,
   PinAttemptState,
+  PurgeResult,
+  UserBalanceRow,
   WriteResult,
 } from '@/lib/db/repository'
 import { PENDING_CREATE_DELETED_AT } from '@/lib/group-lifecycle'
@@ -1202,6 +1205,79 @@ function activeRecurringSelect(db: SqlDatabase, groupId: string): SqlStatement {
     .bind(groupId, RecurrenceRule.NONE, new Date().toISOString().slice(0, 10))
 }
 
+/**
+ * The export rows of a page of expenses (see src/lib/export-rows.ts), one
+ * JSON text per expense with its payers, shares, tag names and documents.
+ */
+function exportExpensesSelect(
+  db: SqlDatabase,
+  groupId: string,
+  options: { after?: ExpenseListCursor; length: number },
+): SqlStatement {
+  const people = (table: string, column: string) =>
+    `json((SELECT json_group_array(json_array(participant_id, ${column}))
+      FROM (SELECT participant_id, ${column} FROM ${table}
+            WHERE expense_id = e.id ORDER BY participant_id)))`
+  const binds: unknown[] = [groupId, options.length]
+  let keyset = ''
+  if (options.after) {
+    keyset = `AND (e.expense_date < ?3 OR (e.expense_date = ?3 AND e.created_at < ?4)
+      OR (e.expense_date = ?3 AND e.created_at = ?4 AND e.id < ?5))`
+    const { expenseDate, createdAt, id } = options.after
+    binds.push(expenseDate, createdAt, id)
+  }
+  return db
+    .prepare(
+      `SELECT json_array(
+         e.id, e.created_at, e.expense_date, e.title, e.category_id, e.amount,
+         e.original_amount, e.original_currency,
+         CASE WHEN e.conversion_rate IS NULL THEN NULL
+              ELSE printf('%!.17g', e.conversion_rate) END,
+         e.is_reimbursement = 1, e.split_mode, e.recurrence_rule,
+         e.recurrence_interval, e.recurrence_end_date, e.notes,
+         ${people('expense_paid_by', 'amount')},
+         ${people('expense_paid_for', 'shares')},
+         json((SELECT json_group_array(t.name)
+           FROM expense_tags et INNER JOIN tags t ON t.id = et.tag_id
+           WHERE et.expense_id = e.id)),
+         json((SELECT json_group_array(json_array(id, url, width, height))
+           FROM (SELECT id, url, width, height FROM expense_documents
+                 WHERE expense_id = e.id ORDER BY rowid)))
+       ) AS j
+       FROM expenses e
+       WHERE e.group_id = ?1 ${keyset}
+       ORDER BY e.expense_date DESC, e.created_at DESC, e.id DESC
+       LIMIT ?2`,
+    )
+    .bind(...binds)
+}
+
+function exportActivitiesSelect(
+  db: SqlDatabase,
+  groupId: string,
+  options: { after?: ActivityListCursor; length: number },
+): SqlStatement {
+  const binds: unknown[] = [groupId, options.length]
+  let keyset = ''
+  if (options.after) {
+    keyset = 'AND (time < ?3 OR (time = ?3 AND id < ?4))'
+    binds.push(options.after.time, options.after.id)
+  }
+  return db
+    .prepare(
+      `SELECT json_array(id, time, activity_type, participant_id, expense_id, data) AS j
+       FROM activities
+       WHERE group_id = ?1 ${keyset}
+       ORDER BY time DESC, id DESC
+       LIMIT ?2`,
+    )
+    .bind(...binds)
+}
+
+/** A pending group that is an import still being written, not a purge. */
+const NOT_RUNNING_IMPORT_SQL = `NOT (deleted_at = ?1
+  AND IFNULL(last_activity_at, created_at) >= ?2)`
+
 export const d1Repository: GroupRepository = {
   async get(id) {
     return loadGroup(await getD1(), id)
@@ -1402,6 +1478,87 @@ export const d1Repository: GroupRepository = {
           }
         : undefined,
     }
+  },
+
+  async listExportRows(groupId, options) {
+    const db = await getD1()
+    // One batch, so the mark and the rows are one state.
+    const [marks, rows] = (await batchRows(db, [
+      db
+        .prepare(
+          `SELECT version, (SELECT COUNT(*) FROM tags WHERE group_id = ?1) AS tags
+           FROM groups WHERE id = ?1 AND deleted_at IS NULL`,
+        )
+        .bind(groupId),
+      options.part === 'expenses'
+        ? exportExpensesSelect(db, groupId, {
+            after: options.after as ExpenseListCursor | undefined,
+            length: options.length,
+          })
+        : exportActivitiesSelect(db, groupId, {
+            after: options.after as ActivityListCursor | undefined,
+            length: options.length,
+          }),
+    ])) as [{ version: number; tags: number }[], { j: string }[]]
+    const mark = marks[0]
+    if (!mark) return null
+    return {
+      mark: `${mark.version}:${mark.tags}`,
+      rows: rows.map((row) => row.j),
+    }
+  },
+
+  async listUserBalances(pairs) {
+    if (pairs.length === 0) return []
+    const db = await getD1()
+    // The pairs travel as one JSON text: one statement and one bound value
+    // whatever their number (D1 allows 100 values a statement).
+    const { results } = await db
+      .prepare(
+        `SELECT g.id, g.name, g.currency, g.currency_code, g.pin_hash,
+                g.last_seen_at, g.balances_ready,
+                p.id AS participant_id, p.name AS participant_name,
+                IFNULL(b.paid, 0) AS paid, IFNULL(b.owed, 0) AS owed
+         FROM json_each(?1) j
+         INNER JOIN groups g
+           ON g.id = json_extract(j.value, '$[0]') AND g.deleted_at IS NULL
+         INNER JOIN participants p
+           ON p.id = json_extract(j.value, '$[1]') AND p.group_id = g.id
+         LEFT JOIN participant_balances b
+           ON b.group_id = g.id AND b.participant_id = p.id
+         ORDER BY j.key`,
+      )
+      .bind(
+        JSON.stringify(
+          pairs.map(({ groupId, participantId }) => [groupId, participantId]),
+        ),
+      )
+      .all<{
+        id: string
+        name: string
+        currency: string
+        currency_code: string | null
+        pin_hash: string | null
+        last_seen_at: string | null
+        balances_ready: number
+        participant_id: string
+        participant_name: string
+        paid: number
+        owed: number
+      }>()
+    return results.map((row): UserBalanceRow => ({
+      groupId: row.id,
+      groupName: row.name,
+      currency: row.currency,
+      currencyCode: row.currency_code,
+      pinHash: row.pin_hash,
+      lastSeenAt: row.last_seen_at,
+      participantId: row.participant_id,
+      participantName: row.participant_name,
+      paid: Number(row.paid),
+      owed: Number(row.owed),
+      ready: row.balances_ready === 1,
+    }))
   },
 
   async listTags(groupId) {
@@ -1765,11 +1922,23 @@ export const d1Repository: GroupRepository = {
     return results.map((row) => row.id)
   },
 
-  async listLifecycle() {
+  async listExpiredGroups(deletedBeforeIso, importIdleIso, afterId, limit) {
     const db = await getD1()
     const { results } = await db
       .prepare(
-        'SELECT id, created_at, last_activity_at, last_seen_at, deleted_at FROM groups',
+        `SELECT id, created_at, last_activity_at, last_seen_at, deleted_at
+         FROM groups
+         WHERE deleted_at IS NOT NULL AND deleted_at < ?3
+           AND ${NOT_RUNNING_IMPORT_SQL}
+           AND id > ?4
+         ORDER BY id LIMIT ?5`,
+      )
+      .bind(
+        PENDING_CREATE_DELETED_AT,
+        importIdleIso,
+        deletedBeforeIso,
+        afterId,
+        limit,
       )
       .all<{
         id: string
@@ -1787,23 +1956,77 @@ export const d1Repository: GroupRepository = {
     }))
   },
 
-  async softDeleteIfInactive(id, deletedAt, inactiveBeforeIso) {
+  async markGroupPurging(id, deletedBeforeIso, importIdleIso) {
     const db = await getD1()
-    // SQLite's multi-argument MAX() is NULL if any argument is NULL.
     const result = await db
       .prepare(
-        `UPDATE groups SET deleted_at = ?, version = version + 1
-         WHERE id = ? AND deleted_at IS NULL
-           AND MAX(created_at,
-                   IFNULL(last_activity_at, created_at),
-                   IFNULL(last_seen_at, created_at)) < ?`,
+        `UPDATE groups SET deleted_at = ?1, version = version + 1
+         WHERE id = ?4 AND deleted_at IS NOT NULL AND deleted_at < ?3
+           AND ${NOT_RUNNING_IMPORT_SQL}`,
       )
-      .bind(deletedAt, id, inactiveBeforeIso)
+      .bind(PENDING_CREATE_DELETED_AT, importIdleIso, deletedBeforeIso, id)
       .run()
     return (result.meta.changes ?? 0) === 1
   },
 
-  async listGroupIdsWithDueRecurring(nowIso) {
+  async purgeGroupSlice(id, limits): Promise<PurgeResult> {
+    const db = await getD1()
+    const pending = PENDING_CREATE_DELETED_AT
+    // Every delete checks the mark itself, so a group that is not being
+    // purged loses nothing. Children go by ON DELETE CASCADE.
+    const slice = (table: string, limit: number) =>
+      db
+        .prepare(
+          `DELETE FROM ${table} WHERE id IN (
+             SELECT x.id FROM ${table} x
+             INNER JOIN groups g ON g.id = x.group_id
+             WHERE x.group_id = ?1 AND g.deleted_at = ?2 LIMIT ?3)`,
+        )
+        .bind(id, pending, limit)
+    const results = await db.batch([
+      slice('activities', limits.activities),
+      slice('expenses', limits.expenses),
+      db
+        .prepare(
+          `DELETE FROM groups WHERE id = ?1 AND deleted_at = ?2
+             AND NOT EXISTS (SELECT 1 FROM expenses WHERE group_id = ?1)
+             AND NOT EXISTS (SELECT 1 FROM activities WHERE group_id = ?1)`,
+        )
+        .bind(id, pending),
+      // pin_attempts has no foreign key.
+      db
+        .prepare(
+          `DELETE FROM pin_attempts WHERE group_id = ?1
+             AND NOT EXISTS (SELECT 1 FROM groups WHERE id = ?1)`,
+        )
+        .bind(id),
+      db.prepare('SELECT deleted_at FROM groups WHERE id = ?').bind(id),
+    ])
+    const left = (results[4].results as { deleted_at: string | null }[])[0]
+    if (!left) return 'gone'
+    return left.deleted_at === pending ? 'more' : 'skipped'
+  },
+
+  async softDeleteInactiveGroups(deletedAt, inactiveBeforeIso, limit) {
+    const db = await getD1()
+    // SQLite's multi-argument MAX() is NULL if any argument is NULL.
+    const result = await db
+      .prepare(
+        `UPDATE groups SET deleted_at = ?1, version = version + 1
+         WHERE id IN (
+           SELECT id FROM groups
+           WHERE deleted_at IS NULL
+             AND MAX(created_at,
+                     IFNULL(last_activity_at, created_at),
+                     IFNULL(last_seen_at, created_at)) < ?2
+           LIMIT ?3)`,
+      )
+      .bind(deletedAt, inactiveBeforeIso, limit)
+      .run()
+    return result.meta.changes ?? 0
+  },
+
+  async listGroupIdsWithDueRecurring(nowIso, page) {
     const db = await getD1()
     const { results } = await db
       .prepare(
@@ -1812,10 +2035,12 @@ export const d1Repository: GroupRepository = {
          INNER JOIN expenses e ON e.id = r.current_frame_expense_id
          WHERE g.deleted_at IS NULL
            AND r.next_expense_created_at IS NULL
-           AND r.next_expense_date <= ?
-           AND ${NOT_PAST_RECURRENCE_END_SQL}`,
+           AND r.next_expense_date <= ?1
+           AND ${NOT_PAST_RECURRENCE_END_SQL}
+           AND r.group_id > ?2
+         ORDER BY r.group_id LIMIT ?3`,
       )
-      .bind(nowIso)
+      .bind(nowIso, page?.after ?? '', page?.limit ?? -1)
       .all<{ group_id: string }>()
     return results.map((row) => row.group_id)
   },
@@ -1841,6 +2066,20 @@ export const d1Repository: GroupRepository = {
          WHERE id = ? AND (last_seen_at IS NULL OR last_seen_at < ?)`,
       )
       .bind(seenAt, id, threshold)
+      .run()
+  },
+
+  async bumpLastSeenMany(ids, seenAt, minIntervalMs = 60 * 60 * 1000) {
+    if (ids.length === 0) return
+    const db = await getD1()
+    const threshold = new Date(Date.now() - minIntervalMs).toISOString()
+    await db
+      .prepare(
+        `UPDATE groups SET last_seen_at = ?1
+         WHERE id IN (SELECT value FROM json_each(?2))
+           AND (last_seen_at IS NULL OR last_seen_at < ?3)`,
+      )
+      .bind(seenAt, JSON.stringify(ids), threshold)
       .run()
   },
 

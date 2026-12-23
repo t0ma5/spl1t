@@ -24,6 +24,16 @@ export type SplitwiseExportParseResult = {
   errors: { row: number; message: string }[]
 }
 
+/** Columns of src/lib/export-csv.ts that hold no person's share. */
+const OWN_EXPORT_COLUMNS = [
+  'Original cost',
+  'Original currency',
+  'Conversion rate',
+  'Split mode',
+  'Paid By',
+  'Tags',
+]
+
 function parseCsv(text: string): string[][] {
   const lines: string[][] = []
   let row: string[] = []
@@ -157,9 +167,19 @@ export function parseSplitwiseExportCsv(
   const participantStartIndex =
     detectedIndices.length > 0 ? Math.max(...detectedIndices) + 1 : 0
 
-  const participantNames = headerCells
+  // This app's own CSV export has columns between the currency and the
+  // people that Splitwise's has not. When all of them are there, they are
+  // not people.
+  const ownExport = OWN_EXPORT_COLUMNS.every((name) =>
+    headerCells.includes(name),
+  )
+  const participantColumns = headerCells
+    .map((name, index) => ({ name, index }))
     .slice(participantStartIndex)
-    .map((name) => sanitize(name).substring(0, MAX_NAME_LENGTH))
+    .filter(({ name }) => !ownExport || !OWN_EXPORT_COLUMNS.includes(name))
+  const participantNames = participantColumns.map(({ name }) =>
+    sanitize(name).substring(0, MAX_NAME_LENGTH),
+  )
 
   const rows: SplitwiseExportRow[] = []
   const errors: { row: number; message: string }[] = []
@@ -179,7 +199,7 @@ export function parseSplitwiseExportCsv(
     const balances: number[] = []
 
     for (let j = 0; j < participantNames.length; j++) {
-      const cellIndex = participantStartIndex + j
+      const cellIndex = participantColumns[j].index
       const raw = cells[cellIndex] ?? ''
       balances.push(toNumber(raw))
     }
