@@ -4,7 +4,7 @@
 
 **spl1t** is open source and based on [Spliit](https://github.com/spliit-app/spliit). No account, no ads: create a group, share the link, and see who owes whom. The pages are static files on **Cloudflare Pages**, the API is a handful of **Pages Functions**, the database is **Cloudflare D1** (SQLite), receipt photos and backups are in private **R2** buckets, and a small **Worker** does the daily jobs.
 
-**Live:** not launched yet. It will live at [https://split.boxtaiwan.com](https://split.boxtaiwan.com); what is left before launch is in [PORT.md](PORT.md).
+**Live:** [https://split.boxtaiwan.com](https://split.boxtaiwan.com)
 
 Everything is sized for Workers Free: **10 ms of CPU** and **50 database queries** per request, and 100,000 Function requests a day shared by the whole Cloudflare account. So no page needs a Function, a request reads a bounded page of rows however large the group is, and the heavy work (statistics, exports, import parsing, image resizing) happens in the browser.
 
@@ -353,7 +353,7 @@ npm install
 
 Once, before the first deploy (the steps are in [PORT.md](PORT.md)): create the two R2 buckets `spl1t-receipts` and `spl1t-backups`, and set `PIN_SECRET` on the Pages project. The buckets stay private: no public access, no custom domain, no `r2.dev` address.
 
-**Do not run it before the launch decision** (PORT.md, step 6): the production project still redirects elsewhere and has no `PIN_SECRET` of its own. To try a build on Cloudflare, deploy a preview: the Pages command with another `--branch`.
+It replaces the live app. To try a build on Cloudflare, deploy a preview: the Pages command with another `--branch`.
 
 Never rename or edit a migration file that was applied: D1 records them by file name.
 
