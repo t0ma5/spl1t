@@ -77,6 +77,38 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - A [Cloudflare Worker](https://developers.cloudflare.com/workers/) with one cron trigger for the daily jobs (`jobs/`, named **spl1t-jobs**, no public address)
 - [Cloudflare Pages](https://developers.cloudflare.com/pages/) for hosting (project **spl1t**)
 
+## Cloudflare Free Tier
+
+The app is built to stay inside the free plan. The daily and monthly limits are **shared by every project in the Cloudflare account**; the daily ones start again at 00:00 UTC.
+
+| Free limit | Amount | How the app stays under it |
+| --- | --- | --- |
+| Function requests | 100,000 a day | Pages are static files, which are free and unlimited; only the API routes in `static/_routes.json` count |
+| CPU time | 10 ms per request | Statistics, exports, import parsing and image resizing run in the browser |
+| D1 queries | 50 per request | Reads and writes go in batches; a batch counts as one query |
+| D1 rows written | 100,000 a day | Daily guards, see below |
+| D1 rows read | 5 million a day | Lists are read in pages, through indexes |
+| D1 database size | 500 MB | No guard; photos are in R2, not in the database |
+| R2 storage | 10 GB | Photo uploads stop at 8 GB |
+| R2 writes | 1 million a month | At most 20,000 photo uploads in 30 days |
+
+Rows written is the limit to watch. Deletes and index entries count too: saving one expense in a group of three costs about 26 rows, an imported expense about 12.
+
+| Daily guard | Limit |
+| --- | --- |
+| All imports together | 15,000 rows a day |
+| One import | 1,000 expenses (fewer when many people share them) and the newest 500 history entries |
+| Nightly purge of deleted groups | about 5,000 rows; the rest waits for the next night |
+| Imports started | 10 an hour per address |
+| Groups created | 30 an hour per address |
+| Photo uploads | 60 an hour per address |
+
+**When the database is full for the day** groups still open, a new expense waits on the device and is sent when the group is opened after the reset, and any other save says when it works again. A PIN cannot be checked until then, so a group locked on this device stays locked.
+
+**Not guarded:** saving expenses has no limit of its own, so a script could still use up the day. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
+
+The row and photo limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`. Cloudflare's own lists: [Workers](https://developers.cloudflare.com/workers/platform/limits/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/).
+
 ## Data model notes
 
 - Groups, participants, expenses, payers, shares, and activity live in **SQLite** tables on D1 (see `migrations/0001_init.sql`, `0002_keyset_indexes.sql`).
@@ -89,7 +121,7 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - The daily jobs (due recurring expenses, cleanup of expired groups and abandoned imports, orphan receipt photos, backup) run in the jobs Worker: see "Daily jobs" below. Overdue recurring expenses are also created when someone opens the group.
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
 - Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). `scripts/restore-db.mjs` fills it for rows of an older backup that lack it.
-- **Daily writes.** D1 Free takes 100,000 rows written a day for the whole Cloudflare account, index entries and deletes included; past that every write of every project fails until 00:00 UTC. A normal save costs about 26 rows in a group of three. So all imports together may write 15,000 rows a day (one import: at most 1,000 expenses and the newest 500 history entries), and the nightly purge about 5,000 (`src/lib/daily-limits.ts`). If the database is full anyway, reading still works, a new expense waits on the device like one made offline, and every other save says when it works again.
+- **Daily writes** are guarded: see "Cloudflare Free Tier" above.
 - Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour per address, 200 per group and 20,000 in total in 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`); `x-forwarded-for` is ignored, because the client writes it.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.
