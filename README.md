@@ -293,6 +293,7 @@ Turso migrations are **not** applied by `vercel --prod` — run `npm run db:migr
 
 ### Ops notes
 
+- `regions` in `vercel.json` must stay next to the Turso database (`dub1`, Dublin, for `aws-eu-west-1`). One page load runs many queries one after another, so distance to the database counts many times and distance to the user once. Change both together.
 - Pushing code to GitHub does **not** update the live site until you deploy to Vercel (or link Git).
 - Prefer `git` / GitHub CLI over the GitHub web “upload files” UI — uploads often drop directories.
 - Vercel Cron in `vercel.json` calls `/api/cron/backup`, `/api/cron/recurring` and `/api/cron/cleanup-groups` daily when `CRON_SECRET` is set.
