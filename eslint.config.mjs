@@ -10,6 +10,7 @@ const eslintConfig = defineConfig([
     'build/**',
     'next-env.d.ts',
     '.open-next/**',
+    '.claude/**',
     'tmp396/**',
     'tmp-pages-bind/**',
     'prisma.legacy/**',

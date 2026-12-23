@@ -177,6 +177,9 @@ export function formatAmountAsDecimal(amount: number, currency: Currency) {
  * shares and percentages it multiplies by 100) and a number as already
  * converted. A number here would skip that step once the split mode changes.
  *
+ * Amounts are shown without their sign: old imports stored the shares of a
+ * refund as negative, and the form wants every share positive.
+ *
  * @param shares Stored value: minor units for BY_AMOUNT, hundredths otherwise
  */
 export function sharesAsFormValue(
@@ -185,7 +188,7 @@ export function sharesAsFormValue(
   currency: Currency,
 ): string {
   return splitMode === 'BY_AMOUNT'
-    ? formatAmountAsDecimal(shares, currency)
+    ? formatAmountAsDecimal(Math.abs(shares), currency)
     : (shares / 100).toString()
 }
 

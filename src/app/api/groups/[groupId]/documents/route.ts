@@ -4,6 +4,9 @@ import {
   documentsConfigured,
   documentUrl,
   MAX_DOCUMENT_BYTES,
+  readBlobSizes,
+  receiptSpaceLeft,
+  reserveReceiptWrite,
   sniffImageType,
 } from '@/lib/documents'
 import { env } from '@/lib/env'
@@ -70,6 +73,13 @@ export async function POST(
   const bytes = new Uint8Array(await file.arrayBuffer())
   const contentType = sniffImageType(bytes)
   if (!contentType) return error(415, 'Only JPEG, PNG or WebP images')
+
+  if (
+    !(await reserveReceiptWrite(groupId)) ||
+    receiptSpaceLeft(await readBlobSizes(), groupId) < bytes.byteLength
+  ) {
+    return error(507, 'No room for more receipt photos')
+  }
 
   const id = randomId()
   await put(documentPathname(groupId, id), Buffer.from(bytes), {

@@ -106,6 +106,15 @@ export function ExpenseDocumentsInput({
         method: 'POST',
         body,
       })
+      if (response.status === 507) {
+        // Retrying cannot help, so no retry button.
+        toast({
+          title: t('FullToast.title'),
+          description: t('FullToast.description'),
+          variant: 'destructive',
+        })
+        return
+      }
       if (!response.ok) throw new Error(`Upload failed: ${response.status}`)
       const document = (await response.json()) as Document
       updateDocuments([...documentsRef.current, document])

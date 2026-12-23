@@ -4,6 +4,7 @@ import { useToast } from '@/components/ui/use-toast'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
 import {
   enqueueExpense,
+  isDuplicateExpenseError,
   isNetworkError,
   isOfflineQueueSupported,
 } from '@/lib/offline-queue'
@@ -11,7 +12,7 @@ import { randomId } from '@/lib/randomId'
 import { trpc } from '@/trpc/client'
 import { useTranslations } from 'next-intl'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { ExpenseForm } from './expense-form'
 
 export function CreateExpenseForm({
@@ -38,6 +39,11 @@ export function CreateExpenseForm({
 
   const { mutateAsync: createExpenseMutateAsync } =
     trpc.groups.expenses.create.useMutation()
+  const { mutateAsync: updateExpenseMutateAsync } =
+    trpc.groups.expenses.update.useMutation()
+  // Set once a save under the current id has failed: the server may still have
+  // stored it, with only the response lost.
+  const mayBeSaved = useRef(false)
 
   // Minted here rather than on save: the id seeds which participant takes the
   // leftover minor unit, so the preview matches the saved split. Per mount, so
@@ -89,13 +95,17 @@ export function CreateExpenseForm({
         )
           return
 
+        const input = { groupId, expenseFormValues, participantId, expenseId }
         try {
-          await createExpenseMutateAsync({
-            groupId,
-            expenseFormValues,
-            participantId,
-            expenseId,
-          })
+          try {
+            await createExpenseMutateAsync(input)
+          } catch (error) {
+            if (!mayBeSaved.current || !isDuplicateExpenseError(error))
+              throw error
+            // The earlier try did reach the server. Store what the form holds
+            // now, which may have been edited since.
+            await updateExpenseMutateAsync(input)
+          }
         } catch (error) {
           if (
             isOfflineQueueSupported() &&
@@ -103,9 +113,11 @@ export function CreateExpenseForm({
             (await queueOffline())
           )
             return
-          // The server may have saved the expense and only the response was
-          // lost. Reusing this id would upsert over that row.
-          setExpenseId(randomId())
+          // Keep the id, so that a retry cannot store the expense twice. The
+          // server refuses a taken id; one that is not ours needs a new one.
+          if (!mayBeSaved.current && isDuplicateExpenseError(error))
+            setExpenseId(randomId())
+          else mayBeSaved.current = true
           // Not rethrown: the form stays as typed so the user can retry.
           toast({ title: t('saveFailed'), variant: 'destructive' })
           return

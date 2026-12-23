@@ -14,7 +14,12 @@ const config: Config = {
   testEnvironment: '<rootDir>/jest.environment.ts',
   testEnvironmentOptions: { tz: 'America/Los_Angeles' },
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
-  modulePathIgnorePatterns: ['<rootDir>/.next/', '<rootDir>/.open-next/'],
+  modulePathIgnorePatterns: [
+    '<rootDir>/.next/',
+    '<rootDir>/.open-next/',
+    // Other checkouts of this repo, with their own copies of every test.
+    '<rootDir>/.claude/',
+  ],
   transformIgnorePatterns: ['/node_modules/(?!(nanoid)/)'],
 }
 

@@ -77,11 +77,12 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - Cron (Bearer `CRON_SECRET`): `GET/POST /api/cron/cleanup-groups`, `/api/cron/recurring`, `/api/cron/backup`. Vercel Cron runs cleanup + recurring daily. Legacy KV import (`/api/cron/migrate-kv`) returns 410.
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
 - Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). After migration `0004`, run `node --env-file=.env.local scripts/backfill-search-text.mjs` once.
-- Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour.
+- Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour per address, 200 per group and 700 in total in 30 days.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.
 - Migration `0007` adds `expenses.recurring_series_id` (backfilled by following each copy's `next_expense_created_at` and title back to the first occurrence) and the `tags` / `expense_tags` tables. **Run it before deploying code that uses it**: expense writes name the new column.
 - Receipt photos are stored at `receipts/{groupId}/{docId}` in a private Vercel Blob store. Expenses store the app route `/api/groups/{groupId}/documents/{docId}`, which checks group access before streaming. Removing a photo, deleting its expense or purging the group deletes the blob; a JSON import copies receipts into the new group.
+- Receipts share the Blob store with the backups, and going over Vercel Hobby's limits (1 GB, 2,000 uploads/copies/lists a month) blocks the whole store for 30 days. So a group can hold 100 MB of receipts, uploads stop when the store reaches 850 MB, and the monthly upload caps above apply. When a cap is reached the form says so and the expense saves without a photo; an import drops the photos that do not fit. The limits are constants in `src/lib/documents.ts`.
 
 ## Backups
 
@@ -269,7 +270,7 @@ npm run db:migrate:local
 GitHub and Vercel are **not** linked by default. Treat them as two separate actions:
 
 1. **GitHub** — `git push` updates the repo. CI (push) only runs types/lint/format/tests.
-2. **Vercel** — `npx vercel --prod` (or `npm run deploy`) updates project **spli7**.
+2. **Vercel** — `npx vercel --prod` updates project **spli7**. Use `npm run deploy`: it runs the type check, lint and tests first (`npm run check`) and stops if one fails.
 
 Requires **Node.js 22+**.
 

@@ -53,6 +53,7 @@ import {
   EXPENSE_NOTES_MAX,
   ExpenseFormInput,
   expenseFormSchema,
+  expenseFormSchemaFor,
   ExpenseFormValues,
   RECURRENCE_INTERVAL_MAX,
   SplittingOptions,
@@ -77,7 +78,7 @@ import { ChevronRight, Copy, Save, UserMinus, UserPlus } from 'lucide-react'
 import { useLocale, useTranslations } from 'next-intl'
 import Link from 'next/link'
 import { useSearchParams } from 'next/navigation'
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { match } from 'ts-pattern'
 import { DeletePopup } from '../../../../components/delete-popup'
@@ -118,8 +119,8 @@ const evenSharesFor = (
         (basisPoints / 100).toString(),
       )
     case 'BY_AMOUNT':
-      return distributeAmount(amountMinor, participantCount).map((minor) =>
-        formatAmountAsDecimal(minor, currency),
+      return distributeAmount(Math.abs(amountMinor), participantCount).map(
+        (minor) => formatAmountAsDecimal(minor, currency),
       )
     default:
       return Array.from({ length: participantCount }, () => '1')
@@ -362,8 +363,13 @@ export function ExpenseForm({
     amountAsMinorUnits(Number(searchParams.get('amount')) || 0, groupCurrency),
   )
   const reimbursementTo = searchParams.get('to')
+  const keptDate = expense && formatDate(expense.expenseDate as Date)
+  const schema = useMemo(
+    () => (keptDate ? expenseFormSchemaFor(keptDate) : expenseFormSchema),
+    [keptDate],
+  )
   const form = useForm<ExpenseFormInput, any, ExpenseFormValues>({
-    resolver: zodResolver(expenseFormSchema),
+    resolver: zodResolver(schema),
     defaultValues: expense
       ? expenseToFormValues(expense, groupCurrency, group.currencyCode, 'edit')
       : duplicateFrom
@@ -599,7 +605,10 @@ export function ExpenseForm({
       (form.getFieldState('paidFor').isDirty ||
         form.getFieldState('paidBy').isDirty)
     ) {
-      const totalAmount = calcTotalAmountMajor(form.getValues('paidBy') as any)
+      // Shares stay positive when the total is negative (income, refunds).
+      const totalAmount = Math.abs(
+        calcTotalAmountMajor(form.getValues('paidBy') as any),
+      )
       const paidFor = form.getValues().paidFor
       let newPaidFor = [...paidFor]
 
@@ -792,7 +801,9 @@ export function ExpenseForm({
     const paidFor = form.watch('paidFor')
     switch (form.watch('splitMode')) {
       case 'BY_AMOUNT': {
-        const amount = amountAsMinorUnits(totalAmountMajor, groupCurrency)
+        const amount = Math.abs(
+          amountAsMinorUnits(totalAmountMajor, groupCurrency),
+        )
         const sum = paidFor.reduce(
           (sum, { shares }) =>
             sum + amountAsMinorUnits(Number(shares) || 0, groupCurrency),

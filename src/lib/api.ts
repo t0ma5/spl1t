@@ -19,7 +19,13 @@ import {
   copyDocumentToGroup,
   deleteDocumentBlobs,
   deleteGroupDocuments,
+  documentPathname,
+  documentsConfigured,
   isGroupDocumentUrl,
+  parseDocumentUrl,
+  readBlobSizes,
+  receiptSpaceLeft,
+  reserveReceiptWrite,
 } from '@/lib/documents'
 import {
   INACTIVITY_MONTHS,
@@ -53,6 +59,7 @@ import {
 } from '@/lib/kv/types'
 import { randomId } from '@/lib/randomId'
 import {
+  expenseDateIssue,
   ExpenseFormValues,
   GroupFormValues,
   GroupImportValues,
@@ -584,15 +591,34 @@ export async function createGroupFromImport(importValues: GroupImportValues) {
 
   // Receipts from this app are copied into the new group's folder. Anything
   // else (old S3 links from upstream exports) cannot be shown under the CSP
-  // and is dropped.
+  // and is dropped. Copies past the storage caps are dropped too: the
+  // expenses matter more than their photos.
+  const hasReceipts =
+    documentsConfigured() &&
+    importValues.expenses.some(({ documents }) =>
+      documents?.some(({ url }) => parseDocumentUrl(url)),
+    )
+  const blobSizes = hasReceipts
+    ? await readBlobSizes().catch(() => new Map<string, number>())
+    : new Map<string, number>()
+  let spaceLeft = receiptSpaceLeft(blobSizes, groupId)
   let documentBudget = MAX_IMPORTED_DOCUMENTS
   for (let index = 0; index < importValues.expenses.length; index++) {
     for (const document of importValues.expenses[index].documents ?? []) {
       if (documentBudget <= 0) break
+      const source = parseDocumentUrl(document.url)
+      const size =
+        source && blobSizes.get(documentPathname(source.groupId, source.docId))
+      if (size == null || size > spaceLeft) continue
+      if (!(await reserveReceiptWrite(groupId))) {
+        documentBudget = 0
+        break
+      }
       const id = randomId()
       const url = await copyDocumentToGroup(document.url, groupId, id)
       if (!url) continue
       documentBudget -= 1
+      spaceLeft -= size
       expenses[index].documents.push({
         id,
         url,
@@ -826,6 +852,16 @@ export async function updateExpense(
   const result = await withExpenseWrite(groupId, async (meta) => {
     const existingExpense = await getRepository().getExpense(groupId, expenseId)
     if (!existingExpense) throw new Error(`Invalid expense ID: ${expenseId}`)
+    // An imported expense may be older than the form allows. It stays
+    // editable as long as its date is left alone.
+    if (
+      expenseDateIssue(
+        toDate(expenseFormValues.expenseDate),
+        toDate(existingExpense.expenseDate).toISOString().slice(0, 10),
+      )
+    ) {
+      throw new Error('Expense date out of range')
+    }
     assertParticipantsInGroup(meta.participants, expenseFormValues)
     assertValidShares(expenseFormValues)
     const updated = buildExpenseFromForm(

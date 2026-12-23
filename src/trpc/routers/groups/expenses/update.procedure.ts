@@ -1,6 +1,6 @@
 import { updateExpense } from '@/lib/api'
 import { assertGroupUnlocked } from '@/lib/group-access'
-import { expenseFormSchema } from '@/lib/schemas'
+import { expenseUpdateSchema } from '@/lib/schemas'
 import { baseProcedure } from '@/trpc/init'
 import { z } from 'zod'
 
@@ -9,7 +9,7 @@ export const updateGroupExpenseProcedure = baseProcedure
     z.object({
       expenseId: z.string().min(1).max(64),
       groupId: z.string().min(1).max(64),
-      expenseFormValues: expenseFormSchema,
+      expenseFormValues: expenseUpdateSchema,
       participantId: z.string().max(64).optional(),
     }),
   )

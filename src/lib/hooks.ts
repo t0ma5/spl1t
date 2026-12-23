@@ -1,4 +1,3 @@
-import dayjs from 'dayjs'
 import { useEffect, useState } from 'react'
 import useSWR, { Fetcher } from 'swr'
 
@@ -98,7 +97,11 @@ export function useCurrencyRate(
   baseCurrency: string,
   targetCurrency: string,
 ) {
-  const dateString = dayjs(date).format('YYYY-MM-DD')
+  // Expense dates are UTC midnight; read in local time they are the day before
+  // anywhere west of UTC.
+  const dateString = isNaN(date.getTime())
+    ? ''
+    : date.toISOString().slice(0, 10)
 
   // Only send request if both currency codes are given and not the same
   const url =

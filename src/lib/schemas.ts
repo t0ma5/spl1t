@@ -140,25 +140,31 @@ function rejectDuplicateParticipants(
   })
 }
 
-export const expenseFormSchema = z
+/**
+ * Why a date is refused: more than a year ahead or five years back. The date
+ * an expense already has (`keptDate`, YYYY-MM-DD) is always accepted: imports
+ * have no such limits, and those expenses must stay editable.
+ */
+export function expenseDateIssue(date: Date, keptDate?: string) {
+  if (keptDate && date.toISOString().slice(0, 10) === keptDate) return null
+  const max = new Date()
+  max.setUTCFullYear(max.getUTCFullYear() + 1)
+  if (date > max) return 'expenseDateTooFar'
+  const min = new Date()
+  min.setUTCFullYear(min.getUTCFullYear() - 5)
+  if (date < min) return 'expenseDateTooOld'
+  return null
+}
+
+const expenseFormObject = z
   .object({
-    expenseDate: z.coerce
-      .date({
-        // A cleared date field coerces to Invalid Date; zod's own text is
-        // English only.
-        error: (issue) =>
-          issue.code === 'invalid_type' ? 'invalidDate' : undefined,
-      })
-      .refine((date) => {
-        const max = new Date()
-        max.setUTCFullYear(max.getUTCFullYear() + 1)
-        return date <= max
-      }, 'expenseDateTooFar')
-      .refine((date) => {
-        const min = new Date()
-        min.setUTCFullYear(min.getUTCFullYear() - 5)
-        return date >= min
-      }, 'expenseDateTooOld'),
+    // How far back or ahead it may be is checked by expenseFormSchemaFor.
+    expenseDate: z.coerce.date({
+      // A cleared date field coerces to Invalid Date; zod's own text is
+      // English only.
+      error: (issue) =>
+        issue.code === 'invalid_type' ? 'invalidDate' : undefined,
+    }),
     title: z
       .string({
         error: (issue) =>
@@ -327,7 +333,9 @@ export const expenseFormSchema = z
             Number.isFinite(Number(amount)) ? total.add(String(amount)) : total,
           new Decimal(0),
         )
-        if (!sum.equals(paidTotal)) {
+        // Shares are positive for income and refunds too, whose total is
+        // negative: the sign is on the amount and the payers only.
+        if (!sum.equals(paidTotal.abs())) {
           // The message names the sum and how far off it is. Issue params do
           // not survive the form resolver, so the expense form computes those
           // values itself and hands them to the message.
@@ -359,29 +367,48 @@ export const expenseFormSchema = z
       }
     }
   })
-  .transform((expense) => {
-    const amount = expense.paidBy.reduce(
-      (sum, { amount }) => sum + Number(amount),
-      0,
-    )
-    return {
-      ...expense,
-      amount,
-      paidFor: expense.paidFor.map((paidFor) => {
-        const shares = paidFor.shares
-        if (typeof shares === 'string' && expense.splitMode !== 'BY_AMOUNT') {
-          return {
-            ...paidFor,
-            shares: Math.round(Number(shares) * 100),
-          }
-        }
+
+function toExpenseFormValues(expense: z.output<typeof expenseFormObject>) {
+  const amount = expense.paidBy.reduce(
+    (sum, { amount }) => sum + Number(amount),
+    0,
+  )
+  return {
+    ...expense,
+    amount,
+    paidFor: expense.paidFor.map((paidFor) => {
+      const shares = paidFor.shares
+      if (typeof shares === 'string' && expense.splitMode !== 'BY_AMOUNT') {
         return {
           ...paidFor,
-          shares: Number(shares),
+          shares: Math.round(Number(shares) * 100),
         }
-      }),
-    }
-  })
+      }
+      return {
+        ...paidFor,
+        shares: Number(shares),
+      }
+    }),
+  }
+}
+
+/** The expense form's schema; `keptDate` is the date of the edited expense. */
+export function expenseFormSchemaFor(keptDate?: string) {
+  return expenseFormObject
+    .superRefine(({ expenseDate }, ctx) => {
+      const message = expenseDateIssue(expenseDate, keptDate)
+      if (message) {
+        ctx.addIssue({ code: 'custom', message, path: ['expenseDate'] })
+      }
+    })
+    .transform(toExpenseFormValues)
+}
+
+export const expenseFormSchema = expenseFormSchemaFor()
+
+/** For updates: updateExpense checks the date against the stored one. */
+export const expenseUpdateSchema =
+  expenseFormObject.transform(toExpenseFormValues)
 
 export type ExpenseFormValues = z.output<typeof expenseFormSchema>
 // Raw form input type (before zod transforms/coercions). react-hook-form
