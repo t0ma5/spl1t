@@ -1,5 +1,6 @@
 import { ParticipantsHaveExpensesError, updateGroup } from '@/lib/api'
 import {
+  assertGroupEditLimit,
   assertGroupUnlocked,
   beginPinAttempt,
   clearPinFailures,
@@ -23,6 +24,7 @@ export const updateGroupProcedure = baseProcedure
   )
   .mutation(async ({ input: { groupId, groupFormValues, participantId } }) => {
     await assertGroupUnlocked(groupId)
+    await assertGroupEditLimit()
     const changesPin = Boolean(
       groupFormValues.clearPin || groupFormValues.newPin,
     )

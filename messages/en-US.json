@@ -863,6 +863,7 @@
     "pin": "The PIN cannot be checked right now, because the database reached its daily limit. Try again after {time}.",
     "imports": "No more imports fit into today’s limit. Try again after {time}.",
     "saves": "This connection has reached today’s limit for saving expenses, so nothing was saved. It works again at {time}.",
+    "groupEdits": "This connection has reached today’s limit for changing groups, so nothing was saved. It works again at {time}.",
     "savesQueued": "Saved on this device. This connection has reached today’s limit for saving expenses; the expense is sent when you open the group after {time}.",
     "hourly": "That was a lot in a short time. Try again in an hour."
   }

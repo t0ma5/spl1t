@@ -12,6 +12,8 @@ jest.mock('../lib/db/client', () =>
 
 import {
   DATABASE_LIMIT,
+  GROUP_EDIT_LIMIT,
+  GROUP_EDITS_PER_DAY,
   HOURLY_LIMIT,
   isDatabaseLimitError,
   nextDailyReset,
@@ -138,6 +140,54 @@ describe('the limits of one address', () => {
       `UPDATE pin_attempts SET window_start = window_start - 86400000, fail_count = ${SAVES_PER_DAY}`,
     )
     expect((await remove(2, '203.0.113.9')).status).toBe(200)
+  })
+
+  it('stops edits of groups for the rest of the day, not saves', async () => {
+    seedGroups(db.sqlite, [{ id: 'g', expenses: 3 }])
+    const at = from('203.0.113.9')
+    const g = { groupId: 'g' }
+    expect((await mutate('groups.softDelete', g, at)).status).toBe(200)
+    expect((await mutate('groups.restore', g, at)).status).toBe(200)
+    const count = () =>
+      (
+        db.sqlite
+          .prepare(
+            "SELECT fail_count AS n FROM pin_attempts WHERE group_id = 'rate-limit-edit-group'",
+          )
+          .get() as { n: number }
+      ).n
+    expect(count()).toBe(2)
+    db.sqlite.exec(
+      `UPDATE pin_attempts SET fail_count = ${GROUP_EDITS_PER_DAY}`,
+    )
+    const refused = {
+      code: 'TOO_MANY_REQUESTS',
+      message: GROUP_EDIT_LIMIT,
+    }
+    const groupFormValues = {
+      name: 'Renamed',
+      information: '',
+      currency: '€',
+      currencyCode: 'EUR',
+      participants: [{ name: 'Ada' }, { name: 'Bob' }],
+    }
+    for (const [name, input] of [
+      ['groups.update', { ...g, groupFormValues }],
+      ['groups.softDelete', g],
+      ['groups.restore', g],
+      ['groups.deleteTag', { ...g, tagId: 'g-t0' }],
+    ] as const) {
+      const result = await mutate(name, input, at)
+      expect([name, result.error]).toEqual([name, refused])
+    }
+    expect(count()).toBe(GROUP_EDITS_PER_DAY)
+    // Expenses have a count of their own.
+    const saved = await mutate(
+      'groups.expenses.delete',
+      { ...g, expenseId: 'g-e000000' },
+      at,
+    )
+    expect(saved.status).toBe(200)
   })
 
   it('stops new groups after five in an hour', async () => {

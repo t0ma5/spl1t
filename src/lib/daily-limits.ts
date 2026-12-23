@@ -12,6 +12,11 @@ export const PURGE_ROWS_PER_DAY = 5_000
 
 /** Expenses one address may save, edit or delete in a UTC day. */
 export const SAVES_PER_DAY = 300
+/**
+ * Changes one address may make to groups themselves in a UTC day: name,
+ * people, PIN, deleting a tag, deleting and restoring a group.
+ */
+export const GROUP_EDITS_PER_DAY = 50
 /** What one address may start in an hour. */
 export const GROUPS_PER_HOUR = 5
 export const IMPORTS_PER_HOUR = 3
@@ -25,6 +30,7 @@ export const IMPORT_MAX_ACTIVITIES = 500
 /** What the API answers as the message; the browser shows it translated. */
 export const DATABASE_LIMIT = 'dailyDatabaseLimit'
 export const SAVE_LIMIT = 'dailySaveLimit'
+export const GROUP_EDIT_LIMIT = 'dailyGroupEditLimit'
 export const HOURLY_LIMIT = 'hourlyLimit'
 export const IMPORT_LIMIT = 'dailyImportLimit'
 export const IMPORT_TOO_LARGE = 'importTooLarge'
@@ -52,9 +58,18 @@ export function isSaveLimitAnswer(error: unknown): boolean {
   return error instanceof Error && error.message === SAVE_LIMIT
 }
 
-/** Either of the two: saving works again after the next 00:00 UTC. */
+/** True when this address has used up its group edits of the day. */
+export function isGroupEditLimitAnswer(error: unknown): boolean {
+  return error instanceof Error && error.message === GROUP_EDIT_LIMIT
+}
+
+/** Any of the three: it works again after the next 00:00 UTC. */
 export function isDailyLimitAnswer(error: unknown): boolean {
-  return isDatabaseLimitAnswer(error) || isSaveLimitAnswer(error)
+  return (
+    isDatabaseLimitAnswer(error) ||
+    isSaveLimitAnswer(error) ||
+    isGroupEditLimitAnswer(error)
+  )
 }
 
 /** When the limits start again: the next 00:00 UTC. */

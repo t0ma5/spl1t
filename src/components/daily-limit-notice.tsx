@@ -2,6 +2,7 @@ import { useToast } from '@/components/ui/use-toast'
 import {
   HOURLY_LIMIT,
   isDailyLimitAnswer,
+  isGroupEditLimitAnswer,
   isSaveLimitAnswer,
   nextDailyReset,
 } from '@/lib/daily-limits'
@@ -56,11 +57,14 @@ export function DailyLimitNotice() {
           toast({ description: t('hourly'), variant: 'destructive' })
           return
         }
+        const reason = isSaveLimitAnswer(error)
+          ? 'saves'
+          : isGroupEditLimitAnswer(error)
+            ? 'groupEdits'
+            : 'notSaved'
         toast({
           title: t('title'),
-          description: t(isSaveLimitAnswer(error) ? 'saves' : 'notSaved', {
-            time: resetTime(),
-          }),
+          description: t(reason, { time: resetTime() }),
           variant: 'destructive',
         })
       }),

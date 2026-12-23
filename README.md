@@ -100,6 +100,7 @@ Rows written is the limit to watch. Deletes and index entries count too: saving 
 | One import | 1,000 expenses (fewer when many people share them) and the newest 500 history entries |
 | Nightly purge of deleted groups | about 5,000 rows; the rest waits for the next night |
 | Expenses saved, edited or deleted | 300 a day per address |
+| Changes to groups themselves (name, people, PIN, deleting a tag, deleting or restoring a group) | 50 a day per address |
 | Imports started | 3 an hour per address |
 | Groups created | 5 an hour per address |
 | Photo uploads | 20 an hour per address |
@@ -108,7 +109,7 @@ Rows written is the limit to watch. Deletes and index entries count too: saving 
 
 At its daily limit of saves an address gets the same treatment: new expenses wait on the device. People on one wifi share an address, and so do many phones on mobile data.
 
-**Not guarded:** someone who uses many addresses, and edits of a group itself (name, people, tags). A save in a large group also costs more rows than one in a group of three. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
+**Not guarded:** someone who uses many addresses. A save in a large group also costs more rows than one in a group of three. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
 
 The limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`. Cloudflare's own lists: [Workers](https://developers.cloudflare.com/workers/platform/limits/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/).
 
@@ -125,7 +126,7 @@ The limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
 - Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). `scripts/restore-db.mjs` fills it for rows of an older backup that lack it.
 - **Daily writes** are guarded: see "Cloudflare Free Tier" above.
-- Rate limits: PIN guesses per address and per group, group creation 5/hour, imports 3/hour and receipt uploads 20/hour per address, saved expenses 300/day per address, receipt uploads also 200 per group and 20,000 in total in 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`); `x-forwarded-for` is ignored, because the client writes it.
+- Rate limits: PIN guesses per address and per group, group creation 5/hour, imports 3/hour and receipt uploads 20/hour per address, saved expenses 300/day and group changes 50/day per address, receipt uploads also 200 per group and 20,000 in total in 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`); `x-forwarded-for` is ignored, because the client writes it.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.
 - Migration `0007` adds `expenses.recurring_series_id` (backfilled by following each copy's `next_expense_created_at` and title back to the first occurrence) and the `tags` / `expense_tags` tables. **Run it before deploying code that uses it**: expense writes name the new column.

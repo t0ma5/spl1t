@@ -1,4 +1,10 @@
-import { HOURLY_LIMIT, SAVE_LIMIT, SAVES_PER_DAY } from '@/lib/daily-limits'
+import {
+  GROUP_EDIT_LIMIT,
+  GROUP_EDITS_PER_DAY,
+  HOURLY_LIMIT,
+  SAVE_LIMIT,
+  SAVES_PER_DAY,
+} from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import {
   issueUnlockToken,
@@ -132,23 +138,34 @@ export async function assertRateLimit(
 }
 
 /**
- * Per-address limit for saving, editing and deleting expenses, so that no
- * single script can use up the rows D1 lets the account write in a day.
- * Call it after the group's PIN was checked.
+ * Per-address limits for a UTC day, so that no single script can use up the
+ * rows D1 lets the account write. Call them after the group's PIN was checked.
  */
-export async function assertSaveLimit() {
+async function assertDailyLimit(scope: string, max: number, message: string) {
   const { clientKey } = requireRequest()
   const dayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS
   const allowed = await getRepository().reserveDailyUse(
-    'rate-limit-save-expense',
+    scope,
     clientKey,
     dayStart,
-    SAVES_PER_DAY,
+    max,
   )
   if (!allowed) {
-    throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: SAVE_LIMIT })
+    throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message })
   }
 }
+
+/** For saving, editing and deleting expenses. */
+export const assertSaveLimit = () =>
+  assertDailyLimit('rate-limit-save-expense', SAVES_PER_DAY, SAVE_LIMIT)
+
+/** For changes to the group itself, its tags included. */
+export const assertGroupEditLimit = () =>
+  assertDailyLimit(
+    'rate-limit-edit-group',
+    GROUP_EDITS_PER_DAY,
+    GROUP_EDIT_LIMIT,
+  )
 
 export async function clearPinFailures(groupId: string) {
   const { clientKey } = requireRequest()
