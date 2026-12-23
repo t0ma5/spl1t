@@ -1,3 +1,5 @@
+> **spl1t** is the Cloudflare version of spli7, not ported yet. The text below still describes spli7 on Vercel. Plan: [PORT.md](PORT.md).
+
 [<img alt="spli7" height="60" src="./public/logo/128x128.png" />](https://spli7.vercel.app)
 
 **spli7** is an open source expense-tracking app based on [Spliit](https://github.com/spliit-app/spliit). This fork deploys on **Vercel** (project **spli7**) with **Turso** (libSQL/SQLite) as the database — not Prisma/Postgres.

@@ -1,5 +1,5 @@
 {
-  "name": "spli7",
+  "name": "spl1t",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -13,7 +13,6 @@
     "prettier": "prettier -w src",
     "preview": "next build --webpack && next start",
     "check": "npm run check-types && npm run lint && npm test",
-    "deploy": "npm run check && npx vercel --prod --yes",
     "db:migrate:local": "node scripts/apply-migrations.mjs",
     "db:migrate:remote": "node --env-file=.env.local scripts/apply-migrations.mjs",
     "testdb": "node --env-file=.env.local scripts/test-db.mjs",
