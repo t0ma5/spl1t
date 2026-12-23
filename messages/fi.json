@@ -84,7 +84,8 @@
       "back": "Back to groups"
     },
     "ImportJSON": {
-      "description": "Lataa Spliit- tai Tricount-JSON-vienti luodaksesi uuden ryhmän osallistujineen, kuluineen, muistiinpanoineen ja historioineen."
+      "description": "Lataa Spliit- tai Tricount-JSON-vienti luodaksesi uuden ryhmän osallistujineen, kuluineen, muistiinpanoineen ja historioineen.",
+      "tooLarge": "Ryhmä on liian suuri tuotavaksi. Raja on {max, number} kulua, ja vähemmän, jos kulut jakaa moni henkilö."
     },
     "star": "Merkitse ryhmä tähdellä",
     "unstar": "Poista tähti ryhmältä",
@@ -509,5 +510,12 @@
       "qrHelp": "",
       "copyHelp": "Avaa Revolut, etsi käyttäjä ja syötä summa."
     }
+  },
+  "DailyLimit": {
+    "title": "Päivän raja täynnä",
+    "notSaved": "Tietokanta ei ota tänään enempää muutoksia, joten mitään ei tallennettu. Se toimii taas klo {time}.",
+    "queued": "Tallennettu tälle laitteelle. Tietokannan päivän raja on täynnä; kulu lähetetään, kun avaat ryhmän klo {time} jälkeen.",
+    "pin": "PIN-koodia ei voi tarkistaa nyt, koska tietokannan päivän raja on täynnä. Yritä uudelleen klo {time} jälkeen.",
+    "imports": "Tämän päivän tuontiraja on täynnä. Yritä uudelleen klo {time} jälkeen."
   }
 }

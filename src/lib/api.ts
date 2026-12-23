@@ -4,6 +4,7 @@ import {
   sumExpenseBalances,
 } from '@/lib/balance-ledger'
 import type { Balances } from '@/lib/balances'
+import { isDatabaseLimitError } from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import { encodeActivityCursor, encodeExpenseCursor } from '@/lib/db/list-cursor'
 import {
@@ -943,10 +944,17 @@ export async function materializeDueRecurring(
 
 export async function materializeDueRecurringExpenses(groupId: string) {
   // One cheap check for all the reads of a request (list, balances, …).
-  return memoInRequest(
-    `recurring:${groupId}`,
-    async () => (await materializeDueRecurring(groupId)) > 0,
-  )
+  return memoInRequest(`recurring:${groupId}`, async () => {
+    try {
+      return (await materializeDueRecurring(groupId)) > 0
+    } catch (error) {
+      // Reading must go on when nothing can be written until tomorrow. The
+      // occurrences stay due and are created by a later read or the jobs.
+      if (!isDatabaseLimitError(error)) throw error
+      console.error('recurring: D1 daily write limit reached')
+      return false
+    }
+  })
 }
 
 export async function getGroupExpenses(

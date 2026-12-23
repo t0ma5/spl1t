@@ -1,3 +1,4 @@
+import { useDailyResetTime } from '@/components/daily-limit-notice'
 import { Button } from '@/components/ui/button'
 import {
   Carousel,
@@ -71,6 +72,8 @@ export function ExpenseDocumentsInput({
 }: Props) {
   const locale = useLocale()
   const t = useTranslations('ExpenseDocumentsInput')
+  const tLimit = useTranslations('DailyLimit')
+  const resetTime = useDailyResetTime()
   const [pending, setPending] = useState(false)
   const [online, setOnline] = useState(true)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -108,6 +111,14 @@ export function ExpenseDocumentsInput({
         toast({
           title: t('FullToast.title'),
           description: t('FullToast.description'),
+          variant: 'destructive',
+        })
+        return
+      }
+      if (response.status === 503) {
+        toast({
+          title: tLimit('title'),
+          description: tLimit('notSaved', { time: resetTime() }),
           variant: 'destructive',
         })
         return

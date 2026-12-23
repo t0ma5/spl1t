@@ -11,6 +11,13 @@ jest.mock('../lib/db/client', () =>
   jest.requireActual('./api-test-helper').testD1Client(),
 )
 
+import {
+  IMPORT_LIMIT,
+  IMPORT_MAX_ACTIVITIES,
+  IMPORT_MAX_EXPENSES,
+  IMPORT_ROWS_PER_DAY,
+  IMPORT_TOO_LARGE,
+} from '@/lib/daily-limits'
 import { setRepositoryForTests } from '@/lib/db'
 import { d1Repository } from '@/lib/db/d1'
 import { appendGroupImportChunk } from '@/lib/group-import'
@@ -27,7 +34,7 @@ import {
   type ImportApi,
 } from '@/lib/import-client'
 import { cleanupExpiredGroups } from '@/lib/jobs/cleanup'
-import { groupImportSchema, IMPORT_MAX_EXPENSES } from '@/lib/schemas'
+import { groupImportSchema } from '@/lib/schemas'
 import { parseSplitwiseCsv } from '@/lib/splitwise-import'
 import {
   countQueries,
@@ -146,8 +153,9 @@ describe('chunked import', () => {
     // in chunks of 100.
     const perChunk = Math.floor(IMPORT_CHUNK_WEIGHT / 7)
     expect(progress.length).toBe(Math.ceil(300 / perChunk) + 3)
-    // One read and one write per chunk, however large the import.
-    expect(new Set(perRequest)).toEqual(new Set([2]))
+    // Per chunk one read, one count of the day's rows and one write,
+    // however large the import.
+    expect(new Set(perRequest)).toEqual(new Set([3]))
 
     const exported = (await exportJson(groupId)).group()
     expect(exported.expenses).toHaveLength(300)
@@ -374,11 +382,92 @@ describe('chunked import', () => {
           activities: [],
           ...(chunks[0] as object),
         } as Parameters<typeof appendGroupImportChunk>[0]),
-      ).rejects.toThrow('The import is too large.')
+      ).rejects.toThrow(IMPORT_TOO_LARGE)
     } finally {
       setRepositoryForTests(null)
     }
     expect(rows('expenses', groupId)).toBe(0)
+  })
+
+  const importRows = () =>
+    JSON.parse(
+      (
+        db.sqlite
+          .prepare("SELECT value FROM app_state WHERE key = 'import_rows'")
+          .get() as { value: string }
+      ).value,
+    ) as { day: string; rows: number }
+  const setImportRows = (day: string, rows: number) =>
+    db.sqlite
+      .prepare(
+        `INSERT INTO app_state (key, value) VALUES ('import_rows', ?)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      )
+      .run(JSON.stringify({ day, rows }))
+  const today = () => new Date().toISOString().slice(0, 10)
+
+  it('has room in a day for one full import of a group of three', async () => {
+    const file = exportFile(IMPORT_MAX_EXPENSES)
+    for (const expense of file.expenses) expense.tags = []
+    const values = groupImportSchema.parse(file)
+    const { groupId } = await runGroupImport(values, importApi())
+    expect(rows('expenses', groupId)).toBe(IMPORT_MAX_EXPENSES)
+    // The newest history, not all of it.
+    expect(rows('activities', groupId)).toBe(IMPORT_MAX_ACTIVITIES)
+    const oldest = db.sqlite
+      .prepare('SELECT MIN(time) AS t FROM activities WHERE group_id = ?')
+      .get(groupId) as { t: string }
+    expect(oldest.t).toBe(
+      file.activities[IMPORT_MAX_EXPENSES - IMPORT_MAX_ACTIVITIES].time,
+    )
+    expect(importRows().rows).toBeLessThanOrEqual(IMPORT_ROWS_PER_DAY)
+    // A second one the same day is refused before it writes a group.
+    const groups = () =>
+      (
+        db.sqlite.prepare('SELECT COUNT(*) AS n FROM groups').get() as {
+          n: number
+        }
+      ).n
+    const before = groups()
+    await expect(runGroupImport(values, importApi())).rejects.toMatchObject({
+      message: IMPORT_LIMIT,
+      data: { code: 'TOO_MANY_REQUESTS' },
+    })
+    expect(groups()).toBe(before)
+  }, 60_000)
+
+  it('counts what the chunks write, whatever the start said', async () => {
+    const { groupId, chunks } = await begin(30)
+    setImportRows(today(), IMPORT_ROWS_PER_DAY - 10)
+    await expect(importApi().chunk(chunks[0])).rejects.toMatchObject({
+      message: IMPORT_LIMIT,
+    })
+    expect(rows('expenses', groupId)).toBe(0)
+    expect(importRows().rows).toBe(IMPORT_ROWS_PER_DAY - 10)
+    // A new day starts at zero.
+    setImportRows('2026-01-01', IMPORT_ROWS_PER_DAY)
+    await importApi().chunk(chunks[0])
+    expect(importRows().day).toBe(today())
+    expect(importRows().rows).toBeLessThan(1000)
+    // The same chunk again writes nothing and counts nothing.
+    const counted = importRows().rows
+    await importApi().chunk(chunks[0])
+    expect(importRows().rows).toBe(counted)
+  })
+
+  it('refuses a file that could never fit into a day', async () => {
+    const values = groupImportSchema.parse(exportFile(1))
+    await expect(
+      importApi().start({
+        name: values.name,
+        currency: values.currency,
+        participants: values.participants,
+        rows: IMPORT_ROWS_PER_DAY + 1,
+      }),
+    ).rejects.toMatchObject({ message: IMPORT_TOO_LARGE })
+    expect(
+      groupImportSchema.safeParse(exportFile(IMPORT_MAX_EXPENSES + 1)).success,
+    ).toBe(false)
   })
 
   it('limits how many imports one address starts', async () => {

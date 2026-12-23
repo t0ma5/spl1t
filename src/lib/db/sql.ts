@@ -9,7 +9,8 @@ export type SqlStatement = {
 
 export type SqlBatchResult = {
   results: unknown[]
-  meta: { changes: number }
+  /** `rowsWritten` is what D1 counts, index entries and cascades included. */
+  meta: { changes: number; rowsWritten?: number }
 }
 
 /**
@@ -73,7 +74,7 @@ export function d1Database(binding: D1Database): SqlDatabase {
       )
       return results.map(({ results, meta }) => ({
         results: results ?? [],
-        meta: { changes: meta.changes },
+        meta: { changes: meta.changes, rowsWritten: meta.rows_written },
       }))
     },
   }

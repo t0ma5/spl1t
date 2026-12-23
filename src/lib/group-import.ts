@@ -1,3 +1,11 @@
+import {
+  IMPORT_LIMIT,
+  IMPORT_MAX_ACTIVITIES,
+  IMPORT_MAX_EXPENSES,
+  IMPORT_ROWS_PER_DAY,
+  IMPORT_TOO_LARGE,
+  importChunkRows,
+} from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import {
   copyDocumentToGroup,
@@ -14,6 +22,7 @@ import {
   type ImportChunkValues,
   type ImportStartValues,
 } from '@/lib/import-chunks'
+import { importRowsFit, reserveImportRows } from '@/lib/import-quota'
 import { resolveCategoryId } from '@/lib/kv/categories'
 import {
   SplitMode,
@@ -23,17 +32,12 @@ import {
   type RecurrenceRule,
 } from '@/lib/kv/types'
 import { randomId } from '@/lib/randomId'
-import {
-  checkImportExpense,
-  checkImportParticipants,
-  IMPORT_MAX_ACTIVITIES,
-  IMPORT_MAX_EXPENSES,
-} from '@/lib/schemas'
+import { checkImportExpense, checkImportParticipants } from '@/lib/schemas'
 
 /** A request the importing browser got wrong; the message is shown to it. */
 export class ImportError extends Error {
   constructor(
-    public code: 'BAD_REQUEST' | 'NOT_FOUND' | 'CONFLICT',
+    public code: 'BAD_REQUEST' | 'NOT_FOUND' | 'CONFLICT' | 'TOO_MANY_REQUESTS',
     message: string,
   ) {
     super(message)
@@ -69,6 +73,12 @@ export async function startGroupImport(values: ImportStartValues) {
     checkImportParticipants(values.participants, ctx),
   )
   if (issue) throw new ImportError('BAD_REQUEST', issue)
+  if (values.rows > IMPORT_ROWS_PER_DAY) {
+    throw new ImportError('BAD_REQUEST', IMPORT_TOO_LARGE)
+  }
+  if (!(await importRowsFit(values.rows))) {
+    throw new ImportError('TOO_MANY_REQUESTS', IMPORT_LIMIT)
+  }
 
   const groupId = randomId()
   const now = new Date().toISOString()
@@ -246,11 +256,15 @@ export async function appendGroupImportChunk(chunk: ImportChunkValues) {
     state.expenseCount + chunk.expenses.length > IMPORT_MAX_EXPENSES ||
     state.activityCount + chunk.activities.length > IMPORT_MAX_ACTIVITIES
   ) {
-    throw new ImportError('BAD_REQUEST', 'The import is too large.')
+    throw new ImportError('BAD_REQUEST', IMPORT_TOO_LARGE)
   }
 
   const participantIds = new Set(state.participantIds)
   const expenses = chunkExpenses(chunk.groupId, chunk, participantIds)
+  // Counted here, not at the start: this is what is really written.
+  if (!(await reserveImportRows(importChunkRows(chunk)))) {
+    throw new ImportError('TOO_MANY_REQUESTS', IMPORT_LIMIT)
+  }
   await copyChunkDocuments(chunk, expenses)
   const knownExpenseIds = new Set(state.knownExpenseIds)
   inChunk.forEach((id) => knownExpenseIds.add(id))

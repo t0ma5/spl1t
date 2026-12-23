@@ -2003,8 +2003,12 @@ export const d1Repository: GroupRepository = {
       db.prepare('SELECT deleted_at FROM groups WHERE id = ?').bind(id),
     ])
     const left = (results[4].results as { deleted_at: string | null }[])[0]
-    if (!left) return 'gone'
-    return left.deleted_at === pending ? 'more' : 'skipped'
+    // The estimate is for a database that does not count (the tests).
+    const rows = results.some(({ meta }) => meta.rowsWritten !== undefined)
+      ? results.reduce((sum, { meta }) => sum + (meta.rowsWritten ?? 0), 0)
+      : 3 * results[0].meta.changes + 12 * results[1].meta.changes + 10
+    if (!left) return { state: 'gone', rows }
+    return { state: left.deleted_at === pending ? 'more' : 'skipped', rows }
   },
 
   async softDeleteInactiveGroups(deletedAt, inactiveBeforeIso, limit) {

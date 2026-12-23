@@ -62,6 +62,7 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - [x] 🔴 **API as Cloudflare Pages Functions** on the API routes only, sized for Workers Free (10 ms CPU, 50 D1 queries per request)
 - [x] 🔴 **Imports in small requests**: the file is read in the browser and sent in chunks; the group appears when the last one arrived, and a lost request is sent again without duplicates
 - [x] 🔴 **JSON and CSV export built in the browser** from small pages of rows, same files as before, whatever the size of the group
+- [x] 🔴 **Guarded daily limits**: imports and purges cannot use up the free database writes of the day, and a full database shows a clear message instead of an error
 - [x] 🔴 **Static pages**: the UI is plain files on Cloudflare Pages (Vite), so opening the app costs no Function request; only the API does
 - [ ] ❌ Create expense by scanning a receipt (removed — see below)
 
@@ -88,6 +89,7 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - The daily jobs (due recurring expenses, cleanup of expired groups and abandoned imports, orphan receipt photos, backup) run in the jobs Worker: see "Daily jobs" below. Overdue recurring expenses are also created when someone opens the group.
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
 - Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). `scripts/restore-db.mjs` fills it for rows of an older backup that lack it.
+- **Daily writes.** D1 Free takes 100,000 rows written a day for the whole Cloudflare account, index entries and deletes included; past that every write of every project fails until 00:00 UTC. A normal save costs about 26 rows in a group of three. So all imports together may write 15,000 rows a day (one import: at most 1,000 expenses and the newest 500 history entries), and the nightly purge about 5,000 (`src/lib/daily-limits.ts`). If the database is full anyway, reading still works, a new expense waits on the device like one made offline, and every other save says when it works again.
 - Rate limits: PIN guesses per address and per group, group creation 30/hour and imports 10/hour per address, receipt uploads 60/hour per address, 200 per group and 20,000 in total in 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`); `x-forwarded-for` is ignored, because the client writes it.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.

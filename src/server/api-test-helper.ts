@@ -21,6 +21,8 @@ export const db = {
   queries: 0,
   /** Let other requests run between the queries of one. */
   yieldBetweenQueries: false,
+  /** Answer every write as D1 does once the day's rows are used up. */
+  refuseWrites: false,
   /** Time spent inside the database, which is not CPU of the Function. */
   databaseMs: 0,
 }
@@ -47,12 +49,18 @@ export function migrate() {
   }
   db.queries = 0
   db.yieldBetweenQueries = false
+  db.refuseWrites = false
 }
 
 async function roundTrip(sql = 'batch') {
   db.queries++
   if (process.env.LOG_SQL)
     console.log(sql.replace(/[ \n]+/g, ' ').slice(0, 400))
+  if (db.refuseWrites && /INSERT|UPDATE|DELETE/.test(sql)) {
+    throw new Error(
+      "D1_ERROR: Your account has exceeded D1's free tier daily row write limit. Upgrade to a paid plan or wait until tomorrow (midnight UTC).",
+    )
+  }
   if (db.yieldBetweenQueries) {
     await new Promise((resolve) => setTimeout(resolve, Math.random() * 3))
   }

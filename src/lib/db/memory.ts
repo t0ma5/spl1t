@@ -641,15 +641,17 @@ export function createMemoryRepository(
     },
     async purgeGroupSlice(id, limits) {
       const group = groups.get(id)
-      if (!group) return 'gone'
-      if (group.deletedAt !== PENDING_CREATE_DELETED_AT) return 'skipped'
+      const rows = 0
+      if (!group) return { state: 'gone', rows }
+      if (group.deletedAt !== PENDING_CREATE_DELETED_AT)
+        return { state: 'skipped', rows }
       group.activities.splice(0, limits.activities)
       group.expenses.splice(0, limits.expenses)
       if (group.activities.length > 0 || group.expenses.length > 0) {
-        return 'more'
+        return { state: 'more', rows }
       }
       await this.delete(id)
-      return 'gone'
+      return { state: 'gone', rows }
     },
     async softDeleteInactiveGroups(deletedAt, inactiveBeforeIso, limit) {
       let changed = 0

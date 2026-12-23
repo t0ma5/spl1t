@@ -1,6 +1,7 @@
 import RootError from '@/app/error'
 import GroupError from '@/app/groups/[groupId]/error'
 import NotFound from '@/app/groups/not-found'
+import { DailyLimitNotice } from '@/components/daily-limit-notice'
 import { ErrorBoundary } from '@/components/error-boundary'
 import { ProgressBar } from '@/components/progress-bar'
 import { SiteHeader } from '@/components/site-header'
@@ -104,6 +105,7 @@ export function App() {
         </ErrorBoundary>
       </div>
 
+      <DailyLimitNotice />
       <Toaster />
     </>
   )

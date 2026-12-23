@@ -1,3 +1,4 @@
+import { useDailyResetTime } from '@/components/daily-limit-notice'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -7,6 +8,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
+import { isDatabaseLimitAnswer } from '@/lib/daily-limits'
 import { trpc } from '@/trpc/client'
 import { TRPCClientError } from '@trpc/client'
 import { Loader2 } from 'lucide-react'
@@ -21,6 +23,8 @@ type Props = PropsWithChildren<{
 
 export function GroupPinGate({ groupId, hasPin, locked, children }: Props) {
   const t = useTranslations('GroupPin')
+  const tLimit = useTranslations('DailyLimit')
+  const resetTime = useDailyResetTime()
   const [pin, setPin] = useState('')
   const [error, setError] = useState<string | null>(null)
   const utils = trpc.useUtils()
@@ -54,6 +58,11 @@ export function GroupPinGate({ groupId, hasPin, locked, children }: Props) {
                 err instanceof TRPCClientError
                   ? (err.data as { code?: string } | undefined)?.code
                   : undefined
+              if (isDatabaseLimitAnswer(err)) {
+                // A guess that cannot be counted is not checked.
+                setError(tLimit('pin', { time: resetTime() }))
+                return
+              }
               setError(
                 code === 'UNAUTHORIZED'
                   ? t('incorrect')

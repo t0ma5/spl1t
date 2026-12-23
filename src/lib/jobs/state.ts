@@ -25,8 +25,8 @@ export type CleanupState = {
   after: string
   /** The group being purged; kept over the day's end. */
   purging: string | null
-  /** Purge steps of the day, which D1's daily write allowance limits. */
-  slices: number
+  /** Rows purges wrote this day, which D1's daily allowance limits. */
+  purgeRows: number
   softDeleted: number
   purged: number
   prunedAttempts: number
@@ -115,7 +115,7 @@ export function initialJobsState(): JobsState {
       attemptsDone: false,
       after: '',
       purging: null,
-      slices: 0,
+      purgeRows: 0,
       softDeleted: 0,
       purged: 0,
       prunedAttempts: 0,

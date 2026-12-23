@@ -95,7 +95,11 @@ export type UserBalanceRow = {
 }
 
 /** What one purge step did with a group. */
-export type PurgeResult = 'gone' | 'more' | 'skipped'
+export type PurgeResult = {
+  state: 'gone' | 'more' | 'skipped'
+  /** Rows this wrote, as D1 counts them: deletes and index entries. */
+  rows: number
+}
 
 export interface GroupRepository {
   get(id: string): Promise<GroupDocument | null>

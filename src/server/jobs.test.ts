@@ -22,8 +22,8 @@ import {
   partKey,
   type BackupManifest,
 } from '@/lib/backup-format'
+import { PURGE_ROWS_PER_DAY } from '@/lib/daily-limits'
 import { documentUrl, setDocumentStore } from '@/lib/documents'
-import { PURGE_SLICES_PER_DAY } from '@/lib/jobs/cleanup'
 import { ORPHAN_AFTER_DAYS } from '@/lib/jobs/receipts'
 import { runJobs } from '@/lib/jobs/run'
 import * as jobsState from '@/lib/jobs/state'
@@ -737,8 +737,8 @@ describe('the nightly cleanup', () => {
       { id: 'keep', expenses: 30, documentEvery: 5 },
       {
         id: 'gone',
-        expenses: 250,
-        activities: 700,
+        expenses: 120,
+        activities: 400,
         documentEvery: 10,
         deletedAt: days(-31).toISOString(),
       },
@@ -746,7 +746,7 @@ describe('the nightly cleanup', () => {
       { id: 'stale', expenses: 5, lastActivityAt: '2024-01-01T00:00:00.000Z' },
       { id: 'gone2', expenses: 3, deletedAt: days(-400).toISOString() },
     ])
-    for (let n = 0; n < 250; n += 10)
+    for (let n = 0; n < 120; n += 10)
       addReceipt('gone', n, days(-100).toISOString())
     for (let n = 0; n < 30; n += 5)
       addReceipt('keep', n, days(-100).toISOString())
@@ -797,8 +797,8 @@ describe('the nightly cleanup', () => {
     seedGroups(db.sqlite, [
       {
         id: 'huge',
-        expenses: 1500,
-        activities: 1500,
+        expenses: 600,
+        activities: 600,
         deletedAt: days(-40).toISOString(),
       },
       { id: 'keep', expenses: 3 },
@@ -811,8 +811,10 @@ describe('the nightly cleanup', () => {
           .get() as { n: number }
       ).n
     // A night deletes a bounded number of rows.
-    expect(state().cleanup.slices).toBe(PURGE_SLICES_PER_DAY)
-    expect(left()).toBe(1500 - PURGE_SLICES_PER_DAY * 100)
+    expect(state().cleanup.purgeRows).toBeGreaterThanOrEqual(PURGE_ROWS_PER_DAY)
+    expect(state().cleanup.purgeRows).toBeLessThan(PURGE_ROWS_PER_DAY + 1500)
+    expect(left()).toBeGreaterThan(0)
+    expect(left()).toBeLessThan(600)
     // Nobody can restore what is left of it.
     expect(
       db.sqlite
@@ -820,6 +822,7 @@ describe('the nightly cleanup', () => {
         .get(),
     ).not.toEqual({ deleted_at: days(-40).toISOString() })
     await night(days(1), 200)
+    await night(days(2), 200)
     expect(left()).toBe(0)
     expect(groupIds()).toEqual(['keep'])
   })

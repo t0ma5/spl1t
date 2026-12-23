@@ -1,3 +1,4 @@
+import { IMPORT_MAX_ACTIVITIES, importRows } from '@/lib/daily-limits'
 import {
   IMPORT_CHUNK_ACTIVITIES,
   IMPORT_CHUNK_MAX_DOCUMENTS,
@@ -30,6 +31,7 @@ export type ImportApi = {
     currencyCode?: string | null
     defaultSplitMode?: GroupImportValues['defaultSplitMode']
     participants: { id: string; name: string; paymentMethods?: unknown }[]
+    rows?: number
   }): Promise<{ groupId: string; participantIds: string[] }>
   chunk(input: ImportChunkInput): Promise<{ duplicate: boolean }>
   finish(input: {
@@ -143,7 +145,17 @@ export function planImportChunks(
     }
   })
 
-  const activities: ChunkActivity[] = values.activities.map((activity) => ({
+  // The newest entries, in the order of the file.
+  const oldestKept = values.activities
+    .map((activity) => activity.time.getTime())
+    .sort((a, b) => b - a)[IMPORT_MAX_ACTIVITIES - 1]
+  const keptActivities =
+    oldestKept === undefined
+      ? values.activities
+      : values.activities
+          .filter((activity) => activity.time.getTime() >= oldestKept)
+          .slice(0, IMPORT_MAX_ACTIVITIES)
+  const activities: ChunkActivity[] = keptActivities.map((activity) => ({
     time: activity.time,
     activityType: activity.activityType,
     participantId: activity.participantId
@@ -229,6 +241,7 @@ export async function runGroupImport(
   // Not retried: a second start would create a second group and count twice
   // against the import limit.
   const { groupId, participantIds } = await api.start({
+    rows: importRows(values),
     name: values.name,
     information: values.information,
     currency: values.currency,

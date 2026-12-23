@@ -1,3 +1,4 @@
+import { DATABASE_LIMIT, isDatabaseLimitError } from '@/lib/daily-limits'
 import { setD1Binding } from '@/lib/db/client'
 import { setDocumentStore } from '@/lib/documents'
 import { documentStoreOf } from '@/server/r2-documents'
@@ -104,6 +105,10 @@ export async function handleApi(
       return finish(
         jsonResponse({ error: `Server misconfigured: ${error.message}` }, 500),
       )
+    }
+    if (isDatabaseLimitError(error)) {
+      console.error('D1 daily write limit reached')
+      return finish(jsonResponse({ error: DATABASE_LIMIT }, 503))
     }
     console.error('api request failed', error)
     return finish(jsonResponse({ error: 'Internal error' }, 500))

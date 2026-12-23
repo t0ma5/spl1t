@@ -1,4 +1,5 @@
 import { saveRecentGroup } from '@/app/groups/recent-groups-helpers'
+import { useDailyResetTime } from '@/components/daily-limit-notice'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -6,6 +7,12 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { importChunk } from '@/lib/chunk-reload'
+import {
+  DATABASE_LIMIT,
+  IMPORT_LIMIT,
+  IMPORT_MAX_EXPENSES,
+  IMPORT_TOO_LARGE,
+} from '@/lib/daily-limits'
 import { useMediaQuery } from '@/lib/hooks'
 import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
@@ -19,6 +26,8 @@ type Props = {
 
 export function ImportGroupJsonButton({ reload }: Props) {
   const t = useTranslations('Groups.ImportJSON')
+  const tLimit = useTranslations('DailyLimit')
+  const resetTime = useDailyResetTime()
   const isDesktop = useMediaQuery('(min-width: 640px)')
   const [open, setOpen] = useState(false)
   const [pending, setPending] = useState(false)
@@ -37,6 +46,10 @@ export function ImportGroupJsonButton({ reload }: Props) {
       )
       const read = await readImportFile(await file.text())
       if (!read.ok) {
+        if (read.error === 'tooLarge') {
+          setError(t('tooLarge', { max: IMPORT_MAX_EXPENSES }))
+          return
+        }
         setError(
           read.detail ? `${t(read.error)} (${read.detail})` : t(read.error),
         )
@@ -59,6 +72,18 @@ export function ImportGroupJsonButton({ reload }: Props) {
       // (row, currency, …); show it next to the generic text.
       const detail =
         importError instanceof Error ? importError.message.trim() : ''
+      if (detail === IMPORT_LIMIT || detail === DATABASE_LIMIT) {
+        setError(
+          tLimit(detail === IMPORT_LIMIT ? 'imports' : 'notSaved', {
+            time: resetTime(),
+          }),
+        )
+        return
+      }
+      if (detail === IMPORT_TOO_LARGE) {
+        setError(t('tooLarge', { max: IMPORT_MAX_EXPENSES }))
+        return
+      }
       setError(detail ? `${t('error')} (${detail})` : t('error'))
     } finally {
       setPending(false)

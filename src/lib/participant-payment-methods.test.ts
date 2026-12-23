@@ -3,6 +3,12 @@ jest.mock('nanoid', () => {
   return { nanoid: () => `pm${++n}` }
 })
 
+// These run on the memory repository; the day's count needs a database.
+jest.mock('./import-quota', () => ({
+  importRowsFit: async () => true,
+  reserveImportRows: async () => true,
+}))
+
 import {
   createGroup,
   getGroup,

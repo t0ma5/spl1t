@@ -103,7 +103,8 @@
       "importing": "Importing…",
       "invalidJson": "That file is not valid JSON.",
       "invalidSchema": "That file doesn’t look like a Spliit group export.",
-      "error": "Something went wrong while importing the group."
+      "error": "Something went wrong while importing the group.",
+      "tooLarge": "That group is too large to import. The limit is {max, number} expenses, and fewer when many people share them."
     },
     "NotFound": {
       "text": "This group does not exist.",
@@ -854,5 +855,12 @@
       "qrHelp": "",
       "copyHelp": "Open Revolut, find this user and enter the amount."
     }
+  },
+  "DailyLimit": {
+    "title": "Daily limit reached",
+    "notSaved": "The database can take no more changes today, so nothing was saved. It works again at {time}.",
+    "queued": "Saved on this device. The database is full for today; the expense is sent when you open the group after {time}.",
+    "pin": "The PIN cannot be checked right now, because the database reached its daily limit. Try again after {time}.",
+    "imports": "No more imports fit into today’s limit. Try again after {time}."
   }
 }

@@ -1,4 +1,5 @@
 import { evaluateAmountExpression } from '@/lib/amount-expression'
+import { IMPORT_MAX_EXPENSES } from '@/lib/daily-limits'
 import type { SplitMode } from '@/lib/kv/types'
 import {
   parsePaymentMethods,
@@ -430,9 +431,8 @@ const importPaidByEntrySchema = z.object({
   amount: importAmountSchema,
 })
 
-/** Most expenses and activity rows one import may hold. */
-export const IMPORT_MAX_EXPENSES = 10_000
-export const IMPORT_MAX_ACTIVITIES = 50_000
+/** History entries a file may hold; an import keeps the newest of them. */
+const IMPORT_FILE_MAX_ACTIVITIES = 50_000
 
 export const importParticipantSchema = z.object({
   id: z.string().min(1),
@@ -683,7 +683,7 @@ export const groupImportSchema = z
     expenses: z.array(importExpenseSchema).max(IMPORT_MAX_EXPENSES).default([]),
     activities: z
       .array(importActivitySchema)
-      .max(IMPORT_MAX_ACTIVITIES)
+      .max(IMPORT_FILE_MAX_ACTIVITIES)
       .default([]),
   })
   .superRefine((data, ctx) => {

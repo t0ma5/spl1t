@@ -72,6 +72,11 @@ export const importStartSchema = z.object({
     .enum(['EVENLY', 'BY_SHARES', 'BY_PERCENTAGE', 'BY_AMOUNT'])
     .nullish(),
   participants: z.array(importParticipantSchema).min(1).max(100),
+  /**
+   * Rows the whole import will write, so that one that does not fit into the
+   * day is refused before it starts. The chunks are counted for real.
+   */
+  rows: z.number().int().min(0).max(10_000_000).default(0),
 })
 
 /**

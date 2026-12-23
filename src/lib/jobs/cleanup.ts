@@ -1,3 +1,4 @@
+import { PURGE_ROWS_PER_DAY } from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import { deleteGroupDocuments } from '@/lib/documents'
 import {
@@ -15,16 +16,11 @@ const INACTIVE_PER_STEP = 100
 const RECEIPTS_PER_STEP = 200
 /**
  * Rows one purge step deletes. Each expense takes its payers, shares, tags
- * and link with it, and every index entry counts as a row written: a step
- * is some 2,500 of the 100,000 rows D1's free plan lets the whole account
- * write in a day.
+ * and link with it, and every index entry counts as a row written: some
+ * 1,000 of the PURGE_ROWS_PER_DAY for a group of three. A group of 1,000
+ * expenses is gone after a few nights; nobody can open it meanwhile.
  */
-const PURGE_SLICE = { expenses: 100, activities: 300 }
-/**
- * Purge steps a day: at most a quarter of that allowance. A group of 10,000
- * expenses is gone after ten nights; nobody can open it meanwhile.
- */
-export const PURGE_SLICES_PER_DAY = 10
+const PURGE_SLICE = { expenses: 50, activities: 150 }
 
 /** D1 queries and store calls one step makes at most. */
 export const CLEANUP_STEP_OPS = 6
@@ -86,15 +82,15 @@ export async function cleanupStep(state: CleanupState, now: Date) {
   }
   const receipts = await deleteGroupDocuments(id, RECEIPTS_PER_STEP)
   if (receipts.more) return
-  if (state.slices >= PURGE_SLICES_PER_DAY) {
+  if (state.purgeRows >= PURGE_ROWS_PER_DAY) {
     // Tomorrow goes on with this group.
     state.done = true
     return
   }
-  state.slices += 1
   const result = await repository.purgeGroupSlice(id, PURGE_SLICE)
-  if (result === 'more') return
-  if (result === 'gone') state.purged += 1
+  state.purgeRows += result.rows
+  if (result.state === 'more') return
+  if (result.state === 'gone') state.purged += 1
   finish()
 }
 
@@ -106,7 +102,7 @@ export function resetCleanup(state: CleanupState, day: string): CleanupState {
     attemptsDone: false,
     after: '',
     purging: state.purging,
-    slices: 0,
+    purgeRows: 0,
     softDeleted: 0,
     purged: 0,
     prunedAttempts: 0,
@@ -125,7 +121,7 @@ export async function cleanupExpiredGroups(now = new Date()) {
   for (let step = 0; !state.done && step < 100_000; step++) {
     await cleanupStep(state, now)
     // No daily limit here.
-    state.slices = 0
+    state.purgeRows = 0
   }
   return {
     softDeleted: state.softDeleted,
