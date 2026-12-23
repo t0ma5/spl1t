@@ -1,10 +1,9 @@
-'use client'
-
+import { APP_NAME } from '@/lib/app-name'
 import { useEffect } from 'react'
 
-const SITE_SUFFIX = ' · spli7'
+const SITE_SUFFIX = ` · ${APP_NAME}`
 
-/** "Expenses · spli7" with the group name: "Expenses · Trip · spli7". */
+/** "Expenses · spl1t" with the group name: "Expenses · Trip · spl1t". */
 export function titleWithGroupName(title: string, groupName: string): string {
   const groupSuffix = ` · ${groupName}${SITE_SUFFIX}`
   if (title.endsWith(groupSuffix) || !title.endsWith(SITE_SUFFIX)) return title
@@ -12,9 +11,9 @@ export function titleWithGroupName(title: string, groupName: string): string {
 }
 
 /**
- * Put the group name into the page title. The server no longer knows the
- * name when it renders a page, so the browser adds it, and adds it again
- * whenever a navigation writes the next page's own title.
+ * Put the group name into the page title. Each page writes its own title
+ * (PageTitle in src/app/app.tsx), so the name is added here, and added again
+ * whenever a navigation writes the next page's title.
  */
 export function useGroupDocumentTitle(groupName: string | undefined) {
   useEffect(() => {

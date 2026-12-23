@@ -1,11 +1,10 @@
-'use client'
-
 import { TagSelector } from '@/components/tag-selector'
 import { useToast } from '@/components/ui/use-toast'
-import { ExpenseTagInput, resolveExpenseTagSelection } from '@/lib/tags'
+import type { ExpenseTagInput } from '@/lib/tag-schemas'
+import { resolveExpenseTagSelection } from '@/lib/tags'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
 import { ComponentPropsWithoutRef, forwardRef } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = Omit<
   ComponentPropsWithoutRef<typeof TagSelector>,

@@ -1,12 +1,10 @@
-'use client'
 import { Button } from '@/components/ui/button'
 import { ActivityType, Participant } from '@/lib/kv/types'
 import { DateTimeStyle, cn, formatDate } from '@/lib/utils'
+import { Link, useRouter } from '@/router'
 import { AppRouterOutput } from '@/trpc/routers/_app'
 import { ChevronRight } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useLocale, useTranslations } from 'use-intl'
 
 export type Activity =
   AppRouterOutput['groups']['activities']['list']['activities'][number]

@@ -1,5 +1,3 @@
-'use client'
-
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -7,12 +5,13 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Locale, localeLabels } from '@/i18n/request'
-import { setUserLocale } from '@/lib/locale'
-import { useLocale } from 'next-intl'
+import { Locale, localeLabels } from '@/i18n/locales'
+import { useSwitchLocale } from '@/i18n/provider'
+import { useLocale } from 'use-intl'
 
 export function LocaleSwitcher() {
   const locale = useLocale() as Locale
+  const switchLocale = useSwitchLocale()
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -24,7 +23,7 @@ export function LocaleSwitcher() {
         {Object.entries(localeLabels).map(([locale, label]) => (
           <DropdownMenuItem
             key={locale}
-            onClick={() => setUserLocale(locale as Locale)}
+            onClick={() => void switchLocale(locale as Locale)}
           >
             {label}
           </DropdownMenuItem>

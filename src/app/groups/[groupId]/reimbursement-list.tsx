@@ -1,11 +1,12 @@
 import { Button } from '@/components/ui/button'
+import { APP_NAME } from '@/lib/app-name'
 import { Reimbursement } from '@/lib/balances'
 import { Currency } from '@/lib/currency'
 import { Participant } from '@/lib/kv/types'
 import { getPaymentOptions } from '@/lib/payment-methods'
 import { formatCurrency } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
+import { Link } from '@/router'
+import { useLocale, useTranslations } from 'use-intl'
 import { PayDialog } from './pay-dialog'
 
 type Props = {
@@ -46,7 +47,7 @@ export function ReimbursementList({
             code: currency.code,
             decimalDigits: currency.decimal_digits,
           },
-          note: groupName ? `spli7 · ${groupName}` : 'spli7',
+          note: groupName ? `${APP_NAME} · ${groupName}` : APP_NAME,
         })
         return (
           <div className="py-4 flex justify-between gap-2" key={index}>

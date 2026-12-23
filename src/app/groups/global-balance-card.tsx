@@ -1,5 +1,3 @@
-'use client'
-
 import { RecentGroups } from '@/app/groups/recent-groups-helpers'
 import { Button } from '@/components/ui/button'
 import {
@@ -15,8 +13,8 @@ import { MAX_GROUPS_PER_QUERY } from '@/lib/group-query-limits'
 import { readActiveUser } from '@/lib/hooks'
 import { cn, formatCurrency, getCurrencyFromGroup } from '@/lib/utils'
 import { trpc } from '@/trpc/client'
-import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 
 type CurrencyBalance = {
   currency: Currency

@@ -1,12 +1,10 @@
-'use client'
-
 import { GroupForm } from '@/components/group-form'
 import { useToast } from '@/components/ui/use-toast'
+import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
 import { isTRPCClientError } from '@trpc/client'
-import { useTranslations } from 'next-intl'
-import { useRouter } from 'next/navigation'
 import { useState } from 'react'
+import { useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 
 export const EditGroup = () => {

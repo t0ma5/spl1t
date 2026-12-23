@@ -1,4 +1,3 @@
-'use client'
 import {
   Card,
   CardContent,
@@ -18,7 +17,7 @@ import {
 import { Currency } from '@/lib/currency'
 import { ParticipantSpending } from '@/lib/totals'
 import { formatCurrency } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'use-intl'
 
 type Props = {
   participants?: ParticipantSpending[]

@@ -1,5 +1,3 @@
-'use client'
-
 import { BalanceTimelineChart } from '@/app/groups/[groupId]/stats/balance-timeline-chart'
 import { MonthlyCategoryBreakdown } from '@/app/groups/[groupId]/stats/monthly-spending/breakdown'
 import { getColorByCategory } from '@/app/groups/[groupId]/stats/monthly-spending/category-palette'
@@ -31,8 +29,8 @@ import {
 } from '@/lib/monthly-spending'
 import { getStatsCharts } from '@/lib/stats-views'
 import { cn, getCurrencyFromGroup } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 import { useGroupStats } from './use-group-stats'
 

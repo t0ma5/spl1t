@@ -1,8 +1,6 @@
-'use client'
-
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Locale } from '@/i18n/request'
+import { Locale } from '@/i18n/locales'
 import {
   isOfflineQueueSupported,
   listQueuedExpenses,
@@ -16,8 +14,8 @@ import {
   getCurrencyFromGroup,
 } from '@/lib/utils'
 import { CloudOff } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 import { useCurrentGroup } from './current-group-context'
 
 /** This group's expenses waiting in the offline queue, kept current. */

@@ -1,5 +1,3 @@
-'use client'
-
 import { ExpensesDialog } from '@/app/groups/[groupId]/stats/expenses-dialog'
 import {
   StatBar,
@@ -19,8 +17,8 @@ import { getStatsTagExpenses } from '@/lib/stats-views'
 import { getTagColor, TagSpending } from '@/lib/tags'
 import { formatCurrency } from '@/lib/utils'
 import { ChevronRight } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 
 /** Spending per tag, with a drill-down into the expenses (upstream #711). */
 export function TagBreakdown({

@@ -1,5 +1,3 @@
-'use client'
-
 import { MonthlySpendingGrouping } from '@/lib/monthly-spending'
 import { cn } from '@/lib/utils'
 import { CategoryColor } from './category-palette'

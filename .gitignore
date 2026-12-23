@@ -9,11 +9,6 @@
 # testing
 /coverage
 
-# next.js
-/.next/
-/out/
-.open-next
-
 # local dumps / CLI leftovers
 .data/
 .dev.vars
@@ -35,12 +30,8 @@ yarn-error.log*
 .env*.local
 *.env
 
-# vercel
-.vercel
-
 # typescript
 *.tsbuildinfo
-next-env.d.ts
 
 # db
 postgres-data
@@ -67,5 +58,5 @@ tmp-pages-bind/
 .env*
 !.env.example
 
-# Pages output: built by `npm run build:dist` (static/ + later the UI)
+# Pages output: built by `npm run build`
 /dist/

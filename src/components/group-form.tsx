@@ -33,8 +33,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Locale } from '@/i18n/request'
+import { Locale } from '@/i18n/locales'
 import { defaultCurrencyList, getCurrency } from '@/lib/currency'
+import { env } from '@/lib/env'
 import type { Group } from '@/lib/kv/types'
 import {
   GROUP_INFORMATION_MAX,
@@ -42,14 +43,14 @@ import {
   GroupFormValues,
   groupFormSchema,
 } from '@/lib/schemas'
+import { Link } from '@/router'
 import { DndContext, closestCenter } from '@dnd-kit/core'
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Save, Trash2 } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { useFieldArray, useForm } from 'react-hook-form'
+import { useLocale, useTranslations } from 'use-intl'
 import { CurrencySelector } from './currency-selector'
 import { Textarea } from './ui/textarea'
 
@@ -95,7 +96,7 @@ export function GroupForm({
           name: '',
           information: '',
           currency: '',
-          currencyCode: process.env.NEXT_PUBLIC_DEFAULT_CURRENCY_CODE || 'USD', // TODO: If NEXT_PUBLIC_DEFAULT_CURRENCY_CODE, is not set, determine the default currency code based on locale
+          currencyCode: env.DEFAULT_CURRENCY_CODE || 'USD', // TODO: If VITE_DEFAULT_CURRENCY_CODE is not set, determine the default currency code based on locale
           defaultSplitMode: 'EVENLY',
           currentPin: '',
           newPin: '',

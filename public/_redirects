@@ -1,0 +1,8 @@
+# The app is one page, index.html, that draws every address of the app in
+# the browser (src/app/routes.tsx). These rules serve it at those addresses
+# and at no other: an unknown address still gets 404.html with status 404.
+# The target is `/`, not `/index.html`: Cloudflare Pages redirects the latter
+# to `/`, which would turn every rule into a redirect to the start page.
+# No Function runs for any of this (_routes.json lists only the API).
+/groups / 200
+/groups/* / 200

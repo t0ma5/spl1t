@@ -1,9 +1,7 @@
-'use client'
-
 import { saveRecentGroup } from '@/app/groups/recent-groups-helpers'
 import { GroupForm } from '@/components/group-form'
+import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
-import { useRouter } from 'next/navigation'
 
 export const CreateGroup = () => {
   const { mutateAsync } = trpc.groups.create.useMutation()

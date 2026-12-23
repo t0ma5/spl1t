@@ -1,13 +1,8 @@
-'use client'
+import { retryAfterError } from '@/app/error'
+import { ErrorScreenProps } from '@/components/error-boundary'
+import { useTranslations } from 'use-intl'
 
-import { useTranslations } from 'next-intl'
-
-export default function GroupError({
-  reset,
-}: {
-  error: Error & { digest?: string }
-  reset: () => void
-}) {
+export default function GroupError(props: ErrorScreenProps) {
   const t = useTranslations('Errors')
   return (
     <div className="py-10 text-center space-y-4">
@@ -16,7 +11,7 @@ export default function GroupError({
       <button
         type="button"
         className="inline-flex h-10 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        onClick={() => reset()}
+        onClick={() => retryAfterError(props)}
       >
         {t('retry')}
       </button>

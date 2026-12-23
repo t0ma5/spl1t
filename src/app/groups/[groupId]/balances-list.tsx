@@ -2,7 +2,7 @@ import { Balances } from '@/lib/balances'
 import { Currency } from '@/lib/currency'
 import { Participant } from '@/lib/kv/types'
 import { cn, formatCurrency } from '@/lib/utils'
-import { useLocale } from 'next-intl'
+import { useLocale } from 'use-intl'
 
 type Props = {
   balances: Balances

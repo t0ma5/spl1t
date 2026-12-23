@@ -24,8 +24,8 @@ import {
 import { Currency } from '@/lib/currency'
 import { useMediaQuery } from '@/lib/hooks'
 import flagIconsCountries from 'flag-icons/country.json'
-import { useTranslations } from 'next-intl'
 import { forwardRef, useEffect, useRef, useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   currencies: Currency[]

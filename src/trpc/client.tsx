@@ -1,4 +1,3 @@
-'use client'
 import { createSyncStoragePersister } from '@tanstack/query-sync-storage-persister'
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query'
 import { persistQueryClient } from '@tanstack/react-query-persist-client'
@@ -20,25 +19,18 @@ export const trpc = createTRPCReact<AppRouter>()
 let clientQueryClientSingleton: QueryClient
 
 function getQueryClient() {
-  if (typeof window === 'undefined') {
-    return makeQueryClient()
-  }
   return (clientQueryClientSingleton ??= makeQueryClient())
 }
 
 export const trpcClient = getQueryClient()
 
-function getUrl() {
-  const base = (() => {
-    if (typeof window !== 'undefined') return ''
-    return process.env.NEXT_PUBLIC_BASE_URL ?? 'http://localhost:3000'
-  })()
-  return `${base}/api/trpc`
-}
+// Same origin as the pages: Cloudflare Pages routes /api/* to the Functions,
+// and `npm run dev` proxies it to them.
+const API_URL = '/api/trpc'
 
 // Only groups.get, groups.getDetails and categories.list are saved, so the
-// group and the expense form can render offline. On the server, storage is
-// undefined and the persister does nothing.
+// group and the expense form can render offline. Without a window (tests)
+// storage is undefined and the persister does nothing.
 const persister = createSyncStoragePersister({
   storage: typeof window === 'undefined' ? undefined : window.localStorage,
   key: PERSIST_KEY,
@@ -66,7 +58,7 @@ export function TRPCProvider(
       links: [
         httpBatchLink({
           transformer: superjson,
-          url: getUrl(),
+          url: API_URL,
           // The calls of one batch share one Function request and its 10 ms
           // of CPU. All calls of a group page in one took up to 18 ms on
           // Cloudflare, two at a time up to 7 ms.

@@ -1,4 +1,3 @@
-'use client'
 import { useRecurrenceLabel } from '@/components/recurrence-label'
 import {
   Card,
@@ -11,7 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Currency } from '@/lib/currency'
 import { RecurringSpending } from '@/lib/totals'
 import { formatCurrency } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'use-intl'
 
 type Props = {
   recurring?: RecurringSpending

@@ -1,18 +1,16 @@
-'use client'
 import { ActiveUserBalance } from '@/app/groups/[groupId]/expenses/active-user-balance'
 import { CategoryIcon } from '@/app/groups/[groupId]/expenses/category-icon'
 import { DocumentsCount } from '@/app/groups/[groupId]/expenses/documents-count'
 import { TagBadge } from '@/components/tag-badge'
 import { Button } from '@/components/ui/button'
-import { Locale } from '@/i18n/request'
+import { Locale } from '@/i18n/locales'
 import { Currency, getCurrency } from '@/lib/currency'
 import type { ExpenseListItem } from '@/lib/kv/types'
 import { cn, formatCurrency, formatDateOnly } from '@/lib/utils'
+import { Link, useRouter } from '@/router'
 import { ChevronRight, Copy } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { Fragment } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 
 type Expense = ExpenseListItem
 

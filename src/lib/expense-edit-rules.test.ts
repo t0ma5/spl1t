@@ -4,9 +4,9 @@ import {
   getExpense,
   updateExpense,
 } from '@/lib/api'
+import { useCurrencyRate } from '@/lib/currency-rate'
 import { setRepositoryForTests } from '@/lib/db'
 import { createMemoryRepository } from '@/lib/db/memory'
-import { useCurrencyRate } from '@/lib/hooks'
 import {
   expenseFormSchema,
   expenseFormSchemaFor,

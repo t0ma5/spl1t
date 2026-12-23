@@ -1,4 +1,3 @@
-'use client'
 import { useCurrentGroup } from '@/app/groups/[groupId]/current-group-context'
 import { CategoryBreakdown } from '@/app/groups/[groupId]/stats/category-breakdown'
 import { MonthlySpending } from '@/app/groups/[groupId]/stats/monthly-spending'
@@ -25,8 +24,8 @@ import {
 import { useActiveUser } from '@/lib/hooks'
 import { getStatsOverview } from '@/lib/stats-views'
 import { getCurrencyFromGroup } from '@/lib/utils'
-import { useTranslations } from 'next-intl'
 import { useMemo, useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 export function TotalsPageClient() {
   const t = useTranslations('Stats')

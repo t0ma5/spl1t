@@ -1,7 +1,6 @@
-'use client'
 import { Currency } from '@/lib/currency'
 import { cn, formatCurrency } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'use-intl'
 
 export function TotalsYourSpendings({
   totalParticipantSpendings = 0,

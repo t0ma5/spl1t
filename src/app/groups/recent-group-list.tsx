@@ -1,4 +1,3 @@
-'use client'
 import { AddGroupByUrlButton } from '@/app/groups/add-group-by-url-button'
 import { GlobalBalanceCard } from '@/app/groups/global-balance-card'
 import { ImportGroupJsonButton } from '@/app/groups/import-group-json-button'
@@ -11,12 +10,12 @@ import {
 import { Button } from '@/components/ui/button'
 import { MAX_GROUPS_PER_QUERY } from '@/lib/group-query-limits'
 import type { GroupListItem } from '@/lib/kv/types'
+import { Link } from '@/router'
 import { trpc } from '@/trpc/client'
 import { AppRouterOutput } from '@/trpc/routers/_app'
 import { Loader2 } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import Link from 'next/link'
 import { PropsWithChildren, useEffect, useState } from 'react'
+import { useTranslations } from 'use-intl'
 import { RecentGroupListCard } from './recent-group-list-card'
 
 export type RecentGroupsState =

@@ -1,5 +1,6 @@
-import { Locale } from '@/i18n/request'
-import currencyList from './currency-data.json'
+import { Locale } from '@/i18n/locales'
+import { importChunk } from './chunk-reload'
+import englishNames from './currency-data/en-US.json'
 
 export type Currency = {
   name: string
@@ -127,6 +128,31 @@ export const supportedCurrencyCodes = [
 ] as const
 export type supportedCurrencyCodeType = (typeof supportedCurrencyCodes)[number]
 
+type CurrencyTable = Record<supportedCurrencyCodeType, Currency>
+
+// Currency names per language (src/lib/currency-data, written by
+// `npm run generate-currency-data`). English is part of the app, as the
+// fallback and for callers that pass no locale; the browser loads only the
+// active language on top of it (loadCurrencyNames), not all 21.
+const tables: Partial<Record<Locale, CurrencyTable>> = {
+  'en-US': englishNames,
+}
+
+export function registerCurrencyNames(locale: Locale, table: CurrencyTable) {
+  tables[locale] = table
+}
+
+/** Load a language's currency names; getCurrency is synchronous after it. */
+export async function loadCurrencyNames(locale: Locale): Promise<void> {
+  if (tables[locale]) return
+  const data = await importChunk(() => import(`./currency-data/${locale}.json`))
+  tables[locale] = data.default as CurrencyTable
+}
+
+function currencyTable(locale: Locale): CurrencyTable {
+  return tables[locale] ?? englishNames
+}
+
 export function defaultCurrencyList(
   locale: Locale = 'en-US',
   customChoice: string | null = null,
@@ -144,8 +170,7 @@ export function defaultCurrencyList(
         },
       ]
     : []
-  const allCurrencies = currencyList[locale]
-  return currencies.concat(Object.values(allCurrencies))
+  return currencies.concat(Object.values(currencyTable(locale)))
 }
 
 export function getCurrency(
@@ -163,9 +188,8 @@ export function getCurrency(
     decimal_digits: 2,
   }
   if (!currencyCode || currencyCode === '') return defaultCurrency
-  const currencyListInLocale = currencyList[locale] ?? currencyList['en-US']
   return (
-    currencyListInLocale[currencyCode as supportedCurrencyCodeType] ??
+    currencyTable(locale)[currencyCode as supportedCurrencyCodeType] ??
     defaultCurrency
   )
 }

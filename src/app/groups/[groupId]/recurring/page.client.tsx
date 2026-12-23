@@ -1,5 +1,3 @@
-'use client'
-
 import { RecurringList } from '@/app/groups/[groupId]/recurring/recurring-list'
 import {
   Card,
@@ -8,7 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 export function RecurringPageClient() {
   const t = useTranslations('Recurring')

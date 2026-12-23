@@ -1,6 +1,6 @@
 import { Currency } from '@/lib/currency'
 import { formatCurrency } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'use-intl'
 
 type Props = {
   totalGroupSpendings: number

@@ -1,10 +1,7 @@
 import { Button } from '@/components/ui/button'
+import { Link } from '@/router'
 import { Github } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import Link from 'next/link'
-
-// FIX for https://github.com/vercel/next.js/issues/58615
-// export const dynamic = 'force-dynamic'
+import { useTranslations } from 'use-intl'
 
 export default function HomePage() {
   const t = useTranslations()

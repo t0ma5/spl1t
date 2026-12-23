@@ -37,15 +37,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { Locale } from '@/i18n/request'
+import { Locale } from '@/i18n/locales'
 import { evaluateAmountExpression } from '@/lib/amount-expression'
 import { Currency, defaultCurrencyList, getCurrency } from '@/lib/currency'
 import {
   convertToGroupCurrency,
   convertToOriginalCurrency,
 } from '@/lib/currency-conversion'
+import { useCurrencyRate } from '@/lib/currency-rate'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
-import { readActiveUser, useActiveUser, useCurrencyRate } from '@/lib/hooks'
+import { readActiveUser, useActiveUser } from '@/lib/hooks'
 import { RecurrenceRule } from '@/lib/kv/types'
 import { normalizeNumberInput } from '@/lib/number-input'
 import { randomId } from '@/lib/randomId'
@@ -71,16 +72,15 @@ import {
   getTodayForDateInput,
   sharesAsFormValue,
 } from '@/lib/utils'
+import { Link, useSearchParams } from '@/router'
 import { trpc } from '@/trpc/client'
 import { AppRouterOutput } from '@/trpc/routers/_app'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { ChevronRight, Copy, Save, UserMinus, UserPlus } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
-import { useSearchParams } from 'next/navigation'
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { match } from 'ts-pattern'
+import { useLocale, useTranslations } from 'use-intl'
 import { DeletePopup } from '../../../../components/delete-popup'
 import { extractCategoryFromTitle } from '../../../../components/expense-form-actions'
 import { Textarea } from '../../../../components/ui/textarea'

@@ -1,5 +1,3 @@
-'use client'
-
 import { CategoryIcon } from '@/app/groups/[groupId]/expenses/category-icon'
 import { formatChartCurrency } from '@/lib/chart-currency'
 import type {

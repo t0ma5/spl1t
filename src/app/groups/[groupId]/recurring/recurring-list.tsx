@@ -1,18 +1,16 @@
-'use client'
-
 import { useCurrentGroup } from '@/app/groups/[groupId]/current-group-context'
 import {
   RecurrenceSchedule,
   useRecurrenceLabel,
 } from '@/components/recurrence-label'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Locale } from '@/i18n/request'
+import { Locale } from '@/i18n/locales'
 import { getCurrency } from '@/lib/currency'
 import { cn, formatCurrency, getCurrencyFromGroup } from '@/lib/utils'
+import { Link } from '@/router'
 import { trpc } from '@/trpc/client'
 import { ChevronRight } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
+import { useLocale, useTranslations } from 'use-intl'
 
 /** Active recurring series of the group, soonest next date first (#700). */
 export function RecurringList() {

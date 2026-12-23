@@ -2,7 +2,7 @@ import * as React from 'react'
 
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 import { Search, XCircle } from 'lucide-react'
 
 export interface InputProps

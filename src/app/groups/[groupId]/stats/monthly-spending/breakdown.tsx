@@ -1,5 +1,3 @@
-'use client'
-
 import { formatChartCurrency } from '@/lib/chart-currency'
 import {
   MonthlySpendingGrouping,

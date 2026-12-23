@@ -1,4 +1,3 @@
-'use client'
 import { loadGroupStats } from '@/lib/stats-rows'
 import { trpc } from '@/trpc/client'
 import { useQuery } from '@tanstack/react-query'

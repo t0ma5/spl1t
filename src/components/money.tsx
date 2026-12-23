@@ -1,7 +1,6 @@
-'use client'
 import { Currency } from '@/lib/currency'
 import { cn, formatCurrency } from '@/lib/utils'
-import { useLocale } from 'next-intl'
+import { useLocale } from 'use-intl'
 
 type Props = {
   currency: Currency

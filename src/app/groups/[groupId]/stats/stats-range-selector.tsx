@@ -1,4 +1,3 @@
-'use client'
 import {
   STATS_PERIODS,
   StatsPeriod,
@@ -12,7 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   period: StatsPeriod

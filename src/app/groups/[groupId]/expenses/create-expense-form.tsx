@@ -1,5 +1,3 @@
-'use client'
-import { markSavedOffline } from '@/components/offline-sync'
 import { useToast } from '@/components/ui/use-toast'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
 import {
@@ -9,10 +7,10 @@ import {
   isOfflineQueueSupported,
 } from '@/lib/offline-queue'
 import { randomId } from '@/lib/randomId'
+import { useRouter, useSearchParams } from '@/router'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
-import { useRouter, useSearchParams } from 'next/navigation'
 import { useRef, useState } from 'react'
+import { useTranslations } from 'use-intl'
 import { ExpenseForm } from './expense-form'
 
 export function CreateExpenseForm({
@@ -54,6 +52,7 @@ export function CreateExpenseForm({
   const router = useRouter()
   const { toast } = useToast()
   const t = useTranslations('ExpenseForm')
+  const tOffline = useTranslations('Offline')
 
   if (!group || !categories) return null
   if (fromExpenseId && fromExpenseLoading) return null
@@ -79,12 +78,9 @@ export function CreateExpenseForm({
           } catch {
             return false
           }
-          // The client router waits for the network before navigating, so
-          // this is a full load from the service worker's cache; the toast
-          // is shown after it.
-          markSavedOffline()
-          // eslint-disable-next-line @next/next/no-location-assign-relative-destination -- router.push stalls offline
-          window.location.assign(`/groups/${groupId}/expenses`)
+          // The list shows it as waiting; no request is needed to go there.
+          toast({ title: tOffline('savedOffline') })
+          router.push(`/groups/${groupId}/expenses`)
           return true
         }
 

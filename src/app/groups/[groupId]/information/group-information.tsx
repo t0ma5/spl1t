@@ -1,5 +1,3 @@
-'use client'
-
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -9,9 +7,9 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Link } from '@/router'
 import { Pencil } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import Link from 'next/link'
+import { useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 
 export default function GroupInformation({ groupId }: { groupId: string }) {

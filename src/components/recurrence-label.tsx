@@ -1,8 +1,6 @@
-'use client'
-
 import type { RecurrenceRule } from '@/lib/kv/types'
 import { formatDateOnly } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'use-intl'
 
 type RepeatingRule = Exclude<RecurrenceRule, 'NONE'>
 

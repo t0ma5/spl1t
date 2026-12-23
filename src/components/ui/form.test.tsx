@@ -12,11 +12,11 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useForm } from 'react-hook-form'
 import * as z from 'zod'
 
-// next-intl is ESM-only, which Jest does not transform inside node_modules.
+// The form only needs a translator; the real one needs a provider.
 // FormMessage only looks a message up and formats it, so stand that one hook
 // up with the real translations and just enough ICU syntax for the schema
 // errors: `{name}` and `{name, select, a {...} other {...}}`.
-jest.mock('next-intl', () => ({
+jest.mock('use-intl', () => ({
   useTranslations: (namespace: string) => {
     const messages = require('../../../messages/en-US.json')[namespace]
     const t = (key: string, values: Record<string, string | number> = {}) =>

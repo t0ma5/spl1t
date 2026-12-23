@@ -9,8 +9,8 @@ import {
 import { useMediaQuery } from '@/lib/hooks'
 import { trpc } from '@/trpc/client'
 import { Loader2, Plus } from 'lucide-react'
-import { useTranslations } from 'next-intl'
 import { useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   reload: () => void

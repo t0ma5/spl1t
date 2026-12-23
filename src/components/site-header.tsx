@@ -1,11 +1,9 @@
-'use client'
-
 import { LocaleSwitcher } from '@/components/locale-switcher'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { Button } from '@/components/ui/button'
-import { useTranslations } from 'next-intl'
-import Image from 'next/image'
-import Link from 'next/link'
+import { APP_NAME } from '@/lib/app-name'
+import { Link } from '@/router'
+import { useTranslations } from 'use-intl'
 
 export function SiteHeader() {
   const t = useTranslations()
@@ -16,13 +14,13 @@ export function SiteHeader() {
         href="/"
       >
         <h1 className="flex items-center m-0 leading-none">
-          <Image
+          <img
             src="/logo/128x128.png"
             className="h-8 w-8 object-contain"
             width={128}
             height={128}
-            alt="spli7"
-            priority
+            alt={APP_NAME}
+            decoding="async"
           />
         </h1>
       </Link>

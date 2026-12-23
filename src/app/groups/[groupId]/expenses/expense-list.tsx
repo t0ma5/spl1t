@@ -1,4 +1,3 @@
-'use client'
 import { ExpenseCard } from '@/app/groups/[groupId]/expenses/expense-card'
 import { TagFilterButton } from '@/components/tag-filter-button'
 import { Button } from '@/components/ui/button'
@@ -10,13 +9,13 @@ import {
   groupExpensesByRelativeDate,
 } from '@/lib/expense-date-groups'
 import { getCurrencyFromGroup } from '@/lib/utils'
+import { Link } from '@/router'
 import { trpc } from '@/trpc/client'
 import dayjs from 'dayjs'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
 import { forwardRef, useEffect, useMemo, useState } from 'react'
 import { useInView } from 'react-intersection-observer'
 import { useDebounce } from 'use-debounce'
+import { useLocale, useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 import { OfflineQueuedExpenses } from '../offline-queued-expenses'
 

@@ -1,4 +1,3 @@
-'use client'
 import { Button } from '@/components/ui/button'
 import {
   Carousel,
@@ -20,8 +19,8 @@ import { useToast } from '@/components/ui/use-toast'
 import { ExpenseFormValues } from '@/lib/schemas'
 import { formatFileSize } from '@/lib/utils'
 import { ImagePlus, Loader2, Trash, X } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 
 type Document = ExpenseFormValues['documents'][number]
 
@@ -231,7 +230,6 @@ export function DocumentThumbnail({
           className="w-full h-full p-0 border overflow-hidden rounded shadow-inner"
           aria-label={t('open')}
         >
-          {/* eslint-disable-next-line @next/next/no-img-element -- private, same-origin route; no optimizer */}
           <img
             className="w-full h-full object-cover"
             src={document.url}
@@ -274,7 +272,6 @@ export function DocumentThumbnail({
             <CarouselContent>
               {documents.map((doc) => (
                 <CarouselItem key={doc.id}>
-                  {/* eslint-disable-next-line @next/next/no-img-element -- see above */}
                   <img
                     className="object-contain w-[calc(100vw-32px)] h-[calc(100dvh-32px-40px-16px-48px)] sm:w-[calc(100vw-32px-32px)] sm:h-[calc(100dvh-32px-40px-16px-32px-48px)]"
                     src={doc.url}

@@ -1,5 +1,3 @@
-'use client'
-
 import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
@@ -8,13 +6,10 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { useToast } from '@/components/ui/use-toast'
-import {
-  buildExpensesCsv,
-  expensesCsvFilename,
-  type CsvExportGroup,
-} from '@/lib/export-csv'
+import { importChunk } from '@/lib/chunk-reload'
+import type { CsvExportGroup } from '@/lib/export-csv'
 import { Download, FileDown, FileJson } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 function exportJsonUrl(groupId: string) {
   return `/api/groups/${groupId}/export/json`
@@ -44,6 +39,10 @@ export default function ExportButton({ groupId }: { groupId: string }) {
       })
       if (!response.ok) throw new Error(`Export failed: ${response.status}`)
       const group = (await response.json()) as CsvExportGroup
+      // The CSV writer is loaded on the first export, not with the page.
+      const { buildExpensesCsv, expensesCsvFilename } = await importChunk(
+        () => import('@/lib/export-csv'),
+      )
       downloadFile(
         buildExpensesCsv(group),
         expensesCsvFilename(group.name),

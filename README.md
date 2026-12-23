@@ -1,4 +1,4 @@
-> **spl1t** is the Cloudflare version of spli7, port in progress. The database runs on **Cloudflare D1** and the whole API runs as **Cloudflare Pages Functions** (steps 1 and 2 of [PORT.md](PORT.md)); Next.js is now the UI only. Receipt photos, the daily jobs and the automatic backup are switched off here until step 5; what the text below says about them, and about hosting, still describes spli7 on Vercel.
+> **spl1t** is the Cloudflare version of spli7, port in progress. The database runs on **Cloudflare D1**, the API runs as **Cloudflare Pages Functions**, and the UI is a **static single-page app built with Vite**: no page needs a Function (steps 1 to 4 of [PORT.md](PORT.md)). Next.js is gone. Receipt photos, the daily jobs and the automatic backup are switched off here until step 5; what the text below says about them, and about hosting on Vercel, still describes spli7.
 
 [<img alt="spli7" height="60" src="./public/logo/128x128.png" />](https://spli7.vercel.app)
 
@@ -61,16 +61,17 @@ Legend: 🟢 from original [Spliit](https://github.com/spliit-app/spliit) · �
 - [x] 🔴 **API as Cloudflare Pages Functions** on the API routes only, sized for Workers Free (10 ms CPU, 50 D1 queries per request)
 - [x] 🔴 **Imports in small requests**: the file is read in the browser and sent in chunks; the group appears when the last one arrived, and a lost request is sent again without duplicates
 - [x] 🔴 **CSV export built in the browser** from the JSON export, same file as before
+- [x] 🔴 **Static pages**: the UI is plain files on Cloudflare Pages (Vite), so opening the app costs no Function request; only the API does
 - [ ] ❌ Create expense by scanning a receipt (removed — see below)
 
 ## Stack
 
-- [Next.js](https://nextjs.org/) for the UI (no data access of its own)
+- [React](https://react.dev/) and [Vite](https://vite.dev/) for the UI: a static single-page app with a small router of its own (`src/router`) and [use-intl](https://next-intl.dev/docs/environments/core-library) for the translations
 - [Cloudflare Pages Functions](https://developers.cloudflare.com/pages/functions/) with [tRPC](https://trpc.io/) for the API
 - [TailwindCSS](https://tailwindcss.com/) for the styling
 - [shadcn/UI](https://ui.shadcn.com/) for the UI components
 - [Cloudflare D1](https://developers.cloudflare.com/d1/) (SQLite) for persistence (SQL, atomic batches, optimistic concurrency)
-- [Vercel](https://vercel.com/) for hosting (project **spli7**)
+- [Cloudflare Pages](https://developers.cloudflare.com/pages/) for hosting (project **spl1t**); spli7 itself stays on Vercel
 
 ## Data model notes
 
@@ -140,6 +141,21 @@ To start again from nothing, delete `.wrangler/state` and run `npm run db:migrat
 
 A restored copy's expenses point at spli7's live receipt photos. The API here has no document store, so it cannot delete them: it keeps the rows and logs a warning when an expense or a group with photos is deleted.
 
+## UI
+
+The UI is a static single-page app. `npm run build` writes everything Cloudflare Pages serves into `dist`: `index.html`, the hashed files in `assets/`, the files of `public/` and the two files of `static/` (`_routes.json`, `404.html`).
+
+- **Addresses** are the same as before, query parameters included: `/`, `/groups`, `/groups/create` and every page under `/groups/{id}/`. The table is `src/app/routes.tsx`; the router (`src/router`) is a few hundred lines on the History API: links without prefetch, `push`/`replace`/back/forward, scroll position per history entry, `/groups/{id}` opening the expenses without a history entry.
+- **Deep links without a Function.** `public/_redirects` answers `/groups` and `/groups/*` with `index.html` (status 200). Nothing else is rewritten, so any other unknown address gets the real 404 of `static/404.html`, and bots probing `/wp-login.php` cost nothing. A new top-level page needs a line there; `src/app/routes.test.ts` fails if the table and the file disagree. An unknown address under `/groups/` shows the app's "not found" screen with status 200.
+- **Headers** are in `public/_headers`: the security headers the Next.js app sent, with a stricter Content-Security-Policy. Scripts come from files of the site only: no `unsafe-eval`, no inline script (the theme script is `public/boot.js`). Styles still allow inline, which the UI components need. `Referrer-Policy: same-origin`, so the address of a group, which is its key, is never sent to another site. `/assets/*` is cached for a year (`immutable`); the HTML, `sw.js` and the manifest are revalidated on every load. Pages under `/groups` carry `X-Robots-Tag: noindex, nofollow`, and `robots.txt` disallows them.
+- **Languages.** The language is chosen in the browser: the `NEXT_LOCALE` cookie if set, else the best match of the browser's languages, else English (`src/lib/locale.ts`). Only that language's messages and currency names are downloaded, before the first render, so there is no flash of another language. Missing translations fall back to English at build time (`src/i18n/merge-messages.ts`).
+- **Page titles** are set in the browser. A link shared in a chat therefore shows the general title, description and image of `index.html`, no longer the name of the group: a static page cannot know it.
+- **Code is loaded per page.** Each route is its own file; the import parsers, the CSV writer, the QR code and the expense form load when used. First-load JavaScript, compressed (gzip): `/groups` 195 kB (Next.js: 376 kB), a group's expense list 232 kB (399 kB). `npm run build` prints the table.
+- **Offline.** `public/sw.js` stores the app's files and serves them when the network fails; it never answers `/api/`. A page of a group asks it to store every file of the build (other languages left out), so a group seen once opens offline on any of its pages, and an expense saved offline is queued and sent when the connection is back. Hashed files are served from the cache first; the HTML is fetched from the network first, so a deploy shows at once.
+- **After a deploy** a page that was already open may ask for a file that is gone. It then reloads once (not again within ten minutes, and not offline): `src/lib/chunk-reload.ts` for code loaded later, `public/boot.js` for the files `index.html` names.
+- **Name.** The name shown to users is one constant, `APP_NAME` in `src/lib/app-name.ts`. `public/manifest.webmanifest`, `public/offline.html` and `static/404.html` cannot import it and repeat it; a test compares them. Storage keys, cache names and the `spli7_pin_` cookie keep their old names so nothing a browser already holds is lost.
+- **Settings of the build** are optional and start with `VITE_` (they were `NEXT_PUBLIC_`): `VITE_BASE_URL` (address for the share image, `robots.txt` and `sitemap.xml`; default `https://split.boxtaiwan.com`), `VITE_DEFAULT_CURRENCY_CODE` (default `USD`). See `.env.example`. They are fixed when the app is built.
+
 ## API
 
 The API is a set of Cloudflare Pages Functions, on the routes listed in `static/_routes.json` and nowhere else; there is no middleware and no catch-all route. The files in `functions/api/` only hand the request to `src/server/`.
@@ -189,10 +205,10 @@ Ideas below track community demand from [Spliit Cloud’s roadmap](https://githu
 | **Settle in another currency**               | Reimbursements can show the transfer amount in a non-group currency; group amount stays authoritative.                                                   | Upstream [#588](https://github.com/spliit-app/spliit/pull/588)                                                                                                        |
 | **Unified share math**                       | One apportionment for balances, stats, CSV, and the form (Hamilton remainder).                                                                           | Upstream [#562](https://github.com/spliit-app/spliit/pull/562)                                                                                                        |
 | **Locale week start**                        | Expense/activity “this week” follows the UI locale, not Sunday.                                                                                          | Upstream [#559](https://github.com/spliit-app/spliit/pull/559)                                                                                                        |
-| **PWA service worker**                       | Offline shell + update Reload toast; never caches API or mutations. Home-screen name **spli7**.                                                          | Upstream [#587](https://github.com/spliit-app/spliit/pull/587)                                                                                                        |
+| **PWA service worker**                       | Offline shell + update Reload toast; never caches API or mutations. Home-screen name **spl1t**.                                                          | Upstream [#587](https://github.com/spliit-app/spliit/pull/587)                                                                                                        |
 | **Splitwise import**                         | CSV reconstruction (EN/DE headers) via the same Import control.                                                                                          | Upstream [#483](https://github.com/spliit-app/spliit/pull/483)                                                                                                        |
 | **CSV saldo export**                         | Participant columns are per-expense saldo; reimbursements Cost=0.                                                                                        | Upstream [#473](https://github.com/spliit-app/spliit/pull/473)                                                                                                        |
-| **Translated page titles**                   | `generateMetadata` + next-intl on group pages.                                                                                                           | Upstream [#537](https://github.com/spliit-app/spliit/pull/537)                                                                                                        |
+| **Translated page titles**                   | Set in the browser from the route and the group name (`src/app/app.tsx`).                                                                                                           | Upstream [#537](https://github.com/spliit-app/spliit/pull/537)                                                                                                        |
 | **Calendar month grouping**                  | Optional group setting for roommate-style monthly lists.                                                                                                 | Upstream [#530](https://github.com/spliit-app/spliit/pull/530)                                                                                                        |
 | **Multiple payers**                          | Split who paid an expense across several participants; balances/export/import aware. Legacy paidById migrates on read.                                   | Upstream [#396](https://github.com/spliit-app/spliit/pull/396)                                                                                                        |
 | **Reorder participants**                     | Drag-and-drop + Sort A–Z; order persisted in SQLite.                                                                                                     | Upstream [#416](https://github.com/spliit-app/spliit/pull/416)                                                                                                        |
@@ -276,26 +292,25 @@ What changed vs upstream:
 
 - Prisma and Postgres were replaced with SQLite tables, on **Cloudflare D1** here (spli7 runs the same schema on Turso).
 - **Balances come from a stored ledger**, not a full scan. Upstream loads every expense of a group (and of every group in the cross-group balance) on each balances view and sums them in JavaScript, so the cost grows with group history. Here every expense write also rebuilds per-participant sums in SQL, so a balance read is one row per participant. Rounding is unchanged: the ledger stores the same largest-remainder split, and tests compare it against `getBalances`. Proposed upstream in [spliit-app/spliit#686](https://github.com/spliit-app/spliit/issues/686).
-- S3/OpenAI packages and env vars were dropped. Keep `NEXT_PUBLIC_ENABLE_RECEIPT_EXTRACT` and `NEXT_PUBLIC_ENABLE_CATEGORY_EXTRACT` unset or `false` (the app refuses to start otherwise).
-- Receipt photos need `NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS=true` **and** a connected private Vercel Blob store (e.g. `npx vercel blob create-store spli7-private --access private`). Connecting the store gives either `BLOB_STORE_ID` (the current default: the app then uses Vercel's short-lived OIDC token, nothing long-lived to leak) or an older `BLOB_READ_WRITE_TOKEN`; both work. Receipt/category AI would need an explicit product decision.
+- S3/OpenAI packages and env vars were dropped. Keep `VITE_ENABLE_RECEIPT_EXTRACT` and `VITE_ENABLE_CATEGORY_EXTRACT` unset or `false` (the build refuses to run otherwise).
+- Receipt photos are off in spl1t (`enableExpenseDocuments` in `src/lib/featureFlags.ts`, step 5). In spli7 they need `NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS=true` **and** a connected private Vercel Blob store (e.g. `npx vercel blob create-store spli7-private --access private`). Connecting the store gives either `BLOB_STORE_ID` (the current default: the app then uses Vercel's short-lived OIDC token, nothing long-lived to leak) or an older `BLOB_READ_WRITE_TOKEN`; both work. Receipt/category AI would need an explicit product decision.
 
 ## Run locally
 
 1. Clone the repository: `git clone https://github.com/t0ma5/spl1t.git`
-2. Copy `.env.example` to `.env.local` (settings of the UI). The API's settings are in `.dev.vars`; `npm run dev` creates it from `.dev.vars.example`. The database needs no variable: it is the `DB` binding in `wrangler.toml`
-3. Install:
+2. Install:
 
 ```bash
 npm install
 ```
 
-4. Set `NEXT_PUBLIC_BASE_URL` (locally `http://localhost:3000`)
-5. Run `npm run dev` and open `http://localhost:3000`. It creates and migrates the local D1 database, then starts two servers: the API (`wrangler pages dev`, port 8788) and the UI (`next dev`, port 3000), which passes `/api/*` on to the API so the browser sees one origin
-6. Before committing: `npm run check` (types, lint, tests, and the API bundle)
+3. Run `npm run dev` and open `http://localhost:3000`. It creates and migrates the local D1 database, then starts two servers: the API (`wrangler pages dev`, port 8788) and the UI (Vite, port 3000, with hot reload), which passes `/api/*` on to the API so the browser sees one origin. The API's settings are in `.dev.vars`, which `npm run dev` creates from `.dev.vars.example`. The UI needs no settings; to change one, copy `.env.example` to `.env.local`. The database needs no variable: it is the `DB` binding in `wrangler.toml`
+4. `npm run build` builds the UI into `dist` and prints the first-load JavaScript per page. `npm run preview` builds and serves `dist` exactly as Cloudflare Pages does (redirects, headers, Functions, local D1) on `http://127.0.0.1:8788`: use it to check anything about hosting or the service worker, which `npm run dev` does not run
+5. Before committing: `npm run check` (types, lint, tests, and the API bundle)
 
 ## Deploy
 
-Not deployable yet: the API is ready for Pages, but the UI still needs a Next.js server until steps 3 and 4 of [PORT.md](PORT.md) are done. `dist` holds only `_routes.json` and `404.html` for now, so deploying it would replace the redirect with a site without pages. Until then `spl1t.pages.dev` redirects to spli7. Never deploy this repo to the Vercel project **spli7**; that is the live app.
+`npm run deploy` builds the UI, runs the checks and uploads `dist` to the Pages project **spl1t** (`wrangler pages deploy dist --project-name spl1t --branch main`); the output must say "Uploading _routes.json". **Do not run it before the launch decision** (PORT.md, step 6): the production project still redirects to spli7, has no `PIN_SECRET` of its own, and the daily jobs and receipts are missing until step 5. To try a build on Cloudflare, deploy a preview: the same command with another `--branch`. Never deploy this repo to the Vercel project **spli7**; that is the live app.
 
 New migrations: `npm run db:migrate:local` first, then `npm run db:migrate:remote` **before** deploying code that needs them. Never rename or edit a migration file that was applied: D1 records them by file name.
 

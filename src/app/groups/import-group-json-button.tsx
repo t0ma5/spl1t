@@ -1,5 +1,3 @@
-'use client'
-
 import { saveRecentGroup } from '@/app/groups/recent-groups-helpers'
 import { Button } from '@/components/ui/button'
 import {
@@ -7,28 +5,17 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { importChunk } from '@/lib/chunk-reload'
 import { useMediaQuery } from '@/lib/hooks'
-import { parsedCsvGroupToImport, runGroupImport } from '@/lib/import-client'
-import { groupImportSchema, type GroupImportValues } from '@/lib/schemas'
-import {
-  looksLikeSplitwiseCsv,
-  parseSplitwiseCsv,
-} from '@/lib/splitwise-import'
-import { looksLikeTricountCsv } from '@/lib/tricount-detect'
-import { parseTricountCsv } from '@/lib/tricount-import'
+import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
 import { Loader2, Upload } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import { useRouter } from 'next/navigation'
 import { useRef, useState } from 'react'
-import type * as z from 'zod'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   reload: () => void
 }
-
-// The same cap the API had for a CSV sent whole.
-const MAX_CSV_CHARACTERS = 1_000_000
 
 export function ImportGroupJsonButton({ reload }: Props) {
   const t = useTranslations('Groups.ImportJSON')
@@ -40,51 +27,24 @@ export function ImportGroupJsonButton({ reload }: Props) {
   const router = useRouter()
   const utils = trpc.useUtils()
 
-  /** Parse and check the file here; null when an error was shown. */
-  async function readImport(text: string): Promise<GroupImportValues | null> {
-    let validated: z.ZodSafeParseResult<GroupImportValues>
-    if (looksLikeTricountCsv(text) || looksLikeSplitwiseCsv(text)) {
-      if (text.length > MAX_CSV_CHARACTERS) {
-        setError(t('invalidSchema'))
-        return null
-      }
-      // Both parsers throw an Error that names the row; shown below.
-      validated = parsedCsvGroupToImport(
-        looksLikeTricountCsv(text)
-          ? await parseTricountCsv(text)
-          : parseSplitwiseCsv(text),
-      )
-    } else {
-      let parsed: unknown
-      try {
-        parsed = JSON.parse(text)
-      } catch {
-        setError(t('invalidJson'))
-        return null
-      }
-      validated = groupImportSchema.safeParse(parsed)
-    }
-    if (!validated.success) {
-      const firstIssue = validated.error.issues[0]
-      setError(
-        firstIssue
-          ? `${t('invalidSchema')} (${firstIssue.path.join('.') || 'root'}: ${firstIssue.message})`
-          : t('invalidSchema'),
-      )
-      return null
-    }
-    return validated.data
-  }
-
   async function handleFile(file: File) {
     setError(null)
     setPending(true)
     try {
-      const values = await readImport(await file.text())
-      if (!values) return
+      // The parsers and the checks are loaded now, not with the page.
+      const { readImportFile, runGroupImport } = await importChunk(
+        () => import('@/lib/import-file'),
+      )
+      const read = await readImportFile(await file.text())
+      if (!read.ok) {
+        setError(
+          read.detail ? `${t(read.error)} (${read.detail})` : t(read.error),
+        )
+        return
+      }
 
       // Sent in small requests: start, chunks, finish.
-      const { groupId, groupName } = await runGroupImport(values, {
+      const { groupId, groupName } = await runGroupImport(read.values, {
         start: (input) => utils.client.groups.import.start.mutate(input),
         chunk: (input) => utils.client.groups.import.chunk.mutate(input),
         finish: (input) => utils.client.groups.import.finish.mutate(input),

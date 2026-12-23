@@ -1,6 +1,6 @@
 import { Button } from '@/components/ui/button'
-import { useTranslations } from 'next-intl'
-import Link from 'next/link'
+import { Link } from '@/router'
+import { useTranslations } from 'use-intl'
 
 export default function NotFound() {
   const t = useTranslations('Groups.NotFound')

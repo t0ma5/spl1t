@@ -4,12 +4,8 @@ import {
   parsePaymentMethods,
   paymentMethodsSchema,
 } from '@/lib/payment-methods'
-import {
-  EXPENSE_TAGS_MAX,
-  expenseTagsSchema,
-  tagNameSchema,
-  uniqueExpenseTags,
-} from '@/lib/tags'
+import { expenseTagsSchema, tagNameSchema } from '@/lib/tag-schemas'
+import { EXPENSE_TAGS_MAX, uniqueExpenseTags } from '@/lib/tags'
 import Decimal from 'decimal.js'
 
 import * as z from 'zod'

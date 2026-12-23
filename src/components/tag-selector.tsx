@@ -1,5 +1,3 @@
-'use client'
-
 import { DeletePopup } from '@/components/delete-popup'
 import { TagBadge } from '@/components/tag-badge'
 import { Button } from '@/components/ui/button'
@@ -17,10 +15,11 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/lib/hooks'
-import { normalizeTagName, tagNameSchema } from '@/lib/tags'
+import { tagNameSchema } from '@/lib/tag-schemas'
+import { normalizeTagName } from '@/lib/tags'
 import { ChevronDown, Trash2, X } from 'lucide-react'
-import { useTranslations } from 'next-intl'
 import { forwardRef, useImperativeHandle, useRef, useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 type TagOption = { id: string; name: string }
 

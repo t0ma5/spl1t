@@ -1,5 +1,3 @@
-'use client'
-
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -12,8 +10,8 @@ import { Input } from '@/components/ui/input'
 import { trpc } from '@/trpc/client'
 import { TRPCClientError } from '@trpc/client'
 import { Loader2 } from 'lucide-react'
-import { useTranslations } from 'next-intl'
 import { PropsWithChildren, useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = PropsWithChildren<{
   groupId: string

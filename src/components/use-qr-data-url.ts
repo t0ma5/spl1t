@@ -1,4 +1,4 @@
-'use client'
+import { importChunk } from '@/lib/chunk-reload'
 import { useEffect, useState } from 'react'
 
 /**
@@ -21,7 +21,7 @@ export function useQrDataUrl(
       return
     }
     let cancelled = false
-    void import('qrcode')
+    void importChunk(() => import('qrcode'))
       .then((QRCode) =>
         QRCode.toDataURL(text, { width, margin: 1, errorCorrectionLevel }),
       )

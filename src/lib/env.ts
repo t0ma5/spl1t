@@ -1,41 +1,27 @@
-import * as z from 'zod'
+/**
+ * Settings of the UI build. They are read from VITE_* variables when Vite
+ * builds or serves the app (.env.example lists them) and put into the bundle
+ * as the constant below by vite.config.ts, which also checks them. Outside
+ * Vite (tests, the API) every setting has its default.
+ */
+declare const __SPL1T_ENV__: Record<string, string | undefined> | undefined
 
-const interpretEnvVarAsBool = (val: unknown): boolean => {
+const raw = typeof __SPL1T_ENV__ === 'undefined' ? {} : __SPL1T_ENV__
+
+export const interpretEnvVarAsBool = (val: unknown): boolean => {
   if (typeof val !== 'string') return false
   return ['true', 'yes', '1', 'on'].includes(val.toLowerCase())
 }
 
-const envSchema = z
-  .object({
-    NEXT_PUBLIC_BASE_URL: z
-      .string()
-      .optional()
-      .default('http://localhost:3000'),
-    NEXT_PUBLIC_ENABLE_EXPENSE_DOCUMENTS: z.preprocess(
-      interpretEnvVarAsBool,
-      z.boolean().default(false),
-    ),
-    NEXT_PUBLIC_DEFAULT_CURRENCY_CODE: z.string().optional(),
-    NEXT_PUBLIC_ENABLE_RECEIPT_EXTRACT: z.preprocess(
-      interpretEnvVarAsBool,
-      z.boolean().default(false),
-    ),
-    NEXT_PUBLIC_ENABLE_CATEGORY_EXTRACT: z.preprocess(
-      interpretEnvVarAsBool,
-      z.boolean().default(false),
-    ),
-  })
-  .superRefine((env, ctx) => {
-    if (
-      env.NEXT_PUBLIC_ENABLE_RECEIPT_EXTRACT ||
-      env.NEXT_PUBLIC_ENABLE_CATEGORY_EXTRACT
-    ) {
-      ctx.addIssue({
-        code: 'custom',
-        message:
-          'Receipt/category extract features are not supported on this deploy yet. Keep those flags unset/false.',
-      })
-    }
-  })
-
-export const env = envSchema.parse(process.env)
+export const env = {
+  /** Currency a new group starts with; empty means USD. */
+  DEFAULT_CURRENCY_CODE: raw.VITE_DEFAULT_CURRENCY_CODE || undefined,
+  // The AI features of upstream Spliit. The build refuses to run with either
+  // set, so these are false in every build that exists.
+  ENABLE_RECEIPT_EXTRACT: interpretEnvVarAsBool(
+    raw.VITE_ENABLE_RECEIPT_EXTRACT,
+  ),
+  ENABLE_CATEGORY_EXTRACT: interpretEnvVarAsBool(
+    raw.VITE_ENABLE_CATEGORY_EXTRACT,
+  ),
+}

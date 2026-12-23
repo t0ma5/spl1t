@@ -1,4 +1,3 @@
-'use client'
 import {
   Activity,
   ActivityItem,
@@ -7,9 +6,9 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { getWeekStartsOn, isSameWeek } from '@/lib/date-groups'
 import { trpc } from '@/trpc/client'
 import dayjs, { type Dayjs } from 'dayjs'
-import { useLocale, useTranslations } from 'next-intl'
 import { forwardRef, useEffect } from 'react'
 import { useInView } from 'react-intersection-observer'
+import { useLocale, useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 
 const PAGE_SIZE = 20

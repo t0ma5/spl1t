@@ -1,4 +1,3 @@
-'use client'
 import {
   Dialog,
   DialogContent,
@@ -9,10 +8,10 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Currency } from '@/lib/currency'
 import { formatCurrency, formatDateOnly } from '@/lib/utils'
+import { Link } from '@/router'
 import { ChevronRight } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
 import { ReactNode } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 
 export type DialogExpense = {
   id: string

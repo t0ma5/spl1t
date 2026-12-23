@@ -1,5 +1,3 @@
-'use client'
-
 import { TagBadge } from '@/components/tag-badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -14,7 +12,7 @@ import {
 import { TAG_FILTER_MAX } from '@/lib/tags'
 import { cn } from '@/lib/utils'
 import { Filter } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   tags: { id: string; name: string }[]

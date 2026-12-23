@@ -1,5 +1,3 @@
-'use client'
-
 import { ActiveUserModal } from '@/app/groups/[groupId]/expenses/active-user-modal'
 import { CreateFromReceiptButton } from '@/app/groups/[groupId]/expenses/create-from-receipt-button'
 import { ExpenseList } from '@/app/groups/[groupId]/expenses/expense-list'
@@ -12,9 +10,9 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
+import { Link } from '@/router'
 import { Plus } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import Link from 'next/link'
+import { useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 
 export default function GroupExpensesPageClient({

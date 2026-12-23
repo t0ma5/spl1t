@@ -1,4 +1,3 @@
-'use client'
 import { ExpensesDialog } from '@/app/groups/[groupId]/stats/expenses-dialog'
 import {
   StatBar,
@@ -17,8 +16,8 @@ import { getStatsMonthExpenses } from '@/lib/stats-views'
 import { MonthlySpending } from '@/lib/totals'
 import { formatCurrency } from '@/lib/utils'
 import { ChevronRight } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
 import { useMemo, useState } from 'react'
+import { useLocale, useTranslations } from 'use-intl'
 
 type Props = {
   groupId: string

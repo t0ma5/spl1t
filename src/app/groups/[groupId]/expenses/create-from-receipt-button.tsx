@@ -1,8 +1,6 @@
-'use client'
-
 import { Button } from '@/components/ui/button'
 import { Receipt } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 /**
  * Receipt scanning is disabled on the Cloudflare D1 deploy.

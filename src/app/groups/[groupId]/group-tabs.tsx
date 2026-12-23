@@ -1,5 +1,5 @@
-'use client'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { usePathname, useRouter } from '@/router'
 import {
   Activity,
   BarChart3,
@@ -9,9 +9,8 @@ import {
   Scale,
   Settings,
 } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import { usePathname, useRouter } from 'next/navigation'
 import { ComponentType } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   groupId: string

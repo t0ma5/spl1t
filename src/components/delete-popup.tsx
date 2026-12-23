@@ -1,6 +1,6 @@
 import { Trash2 } from 'lucide-react'
-import { useTranslations } from 'next-intl'
 import { useState } from 'react'
+import { useTranslations } from 'use-intl'
 import { AsyncButton } from './async-button'
 import { Button } from './ui/button'
 import {

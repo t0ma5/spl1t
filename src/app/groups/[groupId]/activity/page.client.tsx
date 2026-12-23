@@ -6,7 +6,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui/card'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 export function ActivityPageClient() {
   const t = useTranslations('Activity')

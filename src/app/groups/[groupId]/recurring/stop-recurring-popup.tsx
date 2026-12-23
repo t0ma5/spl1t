@@ -1,5 +1,3 @@
-'use client'
-
 import { AsyncButton } from '@/components/async-button'
 import { Button } from '@/components/ui/button'
 import {
@@ -12,7 +10,7 @@ import {
   DialogTrigger,
 } from '@/components/ui/dialog'
 import { CircleStop } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 export function StopRecurringPopup({
   onStop,

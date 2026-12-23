@@ -1,4 +1,3 @@
-'use client'
 import { CopyButton } from '@/components/copy-button'
 import { ShareUrlButton } from '@/components/share-url-button'
 import { Button } from '@/components/ui/button'
@@ -9,10 +8,11 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover'
 import { useQrDataUrl } from '@/components/use-qr-data-url'
+import { APP_NAME } from '@/lib/app-name'
 import { useBaseUrl } from '@/lib/hooks'
 import { Group } from '@/lib/kv/types'
 import { Share } from 'lucide-react'
-import { useTranslations } from 'next-intl'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   group: Group
@@ -38,7 +38,7 @@ export function ShareButton({ group }: Props) {
             <Input className="flex-1" defaultValue={url} readOnly />
             <CopyButton text={url} />
             <ShareUrlButton
-              text={`Join my group ${group.name} on spli7`}
+              text={`Join my group ${group.name} on ${APP_NAME}`}
               url={url}
             />
           </div>

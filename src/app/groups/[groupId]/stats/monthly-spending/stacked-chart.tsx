@@ -1,10 +1,8 @@
-'use client'
-
 import { formatChartCurrency } from '@/lib/chart-currency'
 import { MonthlySpendingGrouping } from '@/lib/monthly-spending'
 import { cn, formatCurrency } from '@/lib/utils'
-import { useTranslations } from 'next-intl'
 import { useLayoutEffect, useRef } from 'react'
+import { useTranslations } from 'use-intl'
 import { CategoryColor } from './category-palette'
 import {
   GraphCategoryIcon,

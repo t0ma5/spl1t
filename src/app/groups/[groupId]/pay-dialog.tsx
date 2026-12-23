@@ -1,4 +1,3 @@
-'use client'
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 import {
@@ -21,10 +20,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useQrDataUrl } from '@/components/use-qr-data-url'
 import { useMediaQuery } from '@/lib/hooks'
 import type { PaymentOption } from '@/lib/payment-methods'
+import { Link } from '@/router'
 import { ExternalLink, Wallet } from 'lucide-react'
-import { useTranslations } from 'next-intl'
-import Link from 'next/link'
 import { ReactNode } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   options: PaymentOption[]

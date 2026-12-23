@@ -1,5 +1,3 @@
-'use client'
-
 import { BalancesList } from '@/app/groups/[groupId]/balances-list'
 import { ReimbursementList } from '@/app/groups/[groupId]/reimbursement-list'
 import {
@@ -12,9 +10,9 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { getCurrencyFromGroup } from '@/lib/utils'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
 import { Fragment, useEffect } from 'react'
 import { match } from 'ts-pattern'
+import { useTranslations } from 'use-intl'
 import { useCurrentGroup } from '../current-group-context'
 
 export default function BalancesAndReimbursements() {

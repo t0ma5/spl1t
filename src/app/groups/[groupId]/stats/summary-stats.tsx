@@ -1,4 +1,3 @@
-'use client'
 import {
   Card,
   CardContent,
@@ -10,7 +9,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Currency } from '@/lib/currency'
 import { SpendingSummary } from '@/lib/totals'
 import { formatCurrency, formatDateOnly } from '@/lib/utils'
-import { useLocale, useTranslations } from 'next-intl'
+import { useLocale, useTranslations } from 'use-intl'
 
 /** Renders the active date span as a single date, a range, or a dash. */
 function formatActiveSpan(

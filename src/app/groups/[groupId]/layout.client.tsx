@@ -1,12 +1,10 @@
-'use client'
-
 import { GroupDeletedScreen } from '@/app/groups/[groupId]/group-deleted-screen'
 import { GroupPinGate } from '@/app/groups/[groupId]/group-pin-gate'
 import { OfflineSync } from '@/components/offline-sync'
 import { useToast } from '@/components/ui/use-toast'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
 import { PropsWithChildren, useEffect } from 'react'
+import { useTranslations } from 'use-intl'
 import { CurrentGroupProvider } from './current-group-context'
 import { useGroupDocumentTitle } from './group-document-title'
 import { GroupHeader } from './group-header'

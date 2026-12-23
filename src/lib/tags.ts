@@ -1,7 +1,8 @@
-import * as z from 'zod'
+import type { ExpenseTagInput } from './tag-schemas'
 
 // Expense tags (upstream #711). Group-owned, reused by name, never part of
-// balances or settlements.
+// balances or settlements. Their zod schemas are in tag-schemas.ts, so the
+// pages that only show tags do not download zod.
 
 export const TAG_NAME_MAX = 50
 export const EXPENSE_TAGS_MAX = 10
@@ -24,35 +25,6 @@ export function getTagColor(name: string, opacity = 1) {
   return `hsl(${TAG_HUES[hash % TAG_HUES.length]} 70% 50% / ${opacity})`
 }
 
-/** C0/C1 control characters, U+2028 and U+2029. */
-function hasControlCharacter(name: string) {
-  for (let index = 0; index < name.length; index++) {
-    const code = name.charCodeAt(index)
-    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true
-    if (code === 0x2028 || code === 0x2029) return true
-  }
-  return false
-}
-
-export const tagNameSchema = z
-  .string()
-  .max(TAG_NAME_MAX * 2, 'invalidTagName')
-  // Control characters and line or paragraph separators.
-  .refine((name) => !hasControlCharacter(name), 'invalidTagName')
-  .transform((name) => name.trim())
-  .refine((name) => {
-    // Code points, so an emoji counts once.
-    const length = Array.from(name).length
-    return length > 0 && length <= TAG_NAME_MAX
-  }, 'invalidTagName')
-
-export const expenseTagSchema = z.object({
-  id: z.string().min(1).max(64).optional(),
-  name: tagNameSchema,
-})
-
-export type ExpenseTagInput = z.infer<typeof expenseTagSchema>
-
 /** One entry per tag: the same id or the same normalized name counts once. */
 export function uniqueExpenseTags<T extends { id?: string; name: string }>(
   tags: T[],
@@ -68,11 +40,6 @@ export function uniqueExpenseTags<T extends { id?: string; name: string }>(
   }
   return out
 }
-
-export const expenseTagsSchema = z
-  .array(expenseTagSchema)
-  .max(EXPENSE_TAGS_MAX, 'tooManyTags')
-  .transform(uniqueExpenseTags)
 
 /** Map names picked in the selector back to known tags, keeping their ids. */
 export function resolveExpenseTagSelection(

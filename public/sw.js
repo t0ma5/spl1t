@@ -1,42 +1,52 @@
 /*
- * spli7 service worker.
+ * spl1t service worker.
  *
- * A lightweight, dependency-free service worker that caches static assets to
- * save bandwidth and improve load performance, while always serving fresh data
- * for dynamic/API requests.
+ * A lightweight, dependency-free service worker that caches the app's files
+ * to save bandwidth and to open the app offline, while always serving fresh
+ * data for API requests.
+ *
+ * The app is one HTML page (the shell, index.html) that Cloudflare Pages
+ * serves at every address of the app, plus the files Vite built into /assets.
  *
  * Caching strategy:
- *  - Immutable, content-hashed assets (/_next/static): cache-first — fetched
- *    from the network once, then served from cache.
- *  - Other static files (/logo, icons, fonts in /public): their URLs carry no
- *    hash, so stale-while-revalidate picks up a changed file on the next load.
- *  - Optimized images (/_next/image): stale-while-revalidate.
- *  - Page navigations: network-first with a cached fallback, then the offline
- *    page when both network and cache miss. A redirected page is stored under
- *    its final URL (a navigation cannot use a redirected response), and
- *    /groups/<id> falls back to /groups/<id>/expenses.
- *  - Offline add: the group layout posts WARM_GROUP while online, and the
- *    worker caches that group's expense list and create form plus the
- *    /_next/static files their HTML references, so both open offline later.
- *  - API / tRPC requests and any non-GET request: never cached (always network),
- *    so expense data is never stale.
+ *  - Page navigations to an address of the app (/, /groups, /groups/...):
+ *    network-first, so a new deploy is picked up at once. The answer is the
+ *    shell whatever the address, so it is stored once and that one copy is
+ *    the fallback for every address of the app when the network fails. The
+ *    copy is only used if the files it names are cached too; otherwise, and
+ *    for any other address, the offline page is shown.
+ *  - Content-hashed files (/assets): cache-first. Their name changes with
+ *    their content, so a cached copy is never stale. Only a real file is
+ *    stored: after a deploy an old name answers 404, and the page then
+ *    reloads once to get the new build (src/lib/chunk-reload.ts).
+ *  - Other static files (/logo, icons, boot.js, the manifest): their URLs
+ *    carry no hash, so stale-while-revalidate picks up a changed file on the
+ *    next load.
+ *  - Offline use: a page of a group posts WARM_APP while online, and the
+ *    worker caches the shell and every file of the build listed in
+ *    /asset-manifest.json (other languages left out), so the whole app opens
+ *    offline later, not only the pages that happened to be visited.
+ *  - API / tRPC requests and any non-GET request: never cached (always
+ *    network), so expense data is never stale.
  *
- * Runtime and image caches are trimmed to a maximum number of entries (oldest
- * first), so old hashed chunks from earlier deploys do not pile up forever.
+ * The runtime cache is trimmed to a maximum number of entries (oldest
+ * first), so the files of earlier deploys do not pile up forever.
  *
  * Bump CACHE_VERSION to invalidate all previously cached content on deploy.
+ * The cache names keep the `spli7` prefix the first version of the app used.
  */
 
-const CACHE_VERSION = 'v4'
+const CACHE_VERSION = 'v5'
 const PRECACHE = `spli7-precache-${CACHE_VERSION}`
 const RUNTIME = `spli7-runtime-${CACHE_VERSION}`
-const IMAGE_CACHE = `spli7-images-${CACHE_VERSION}`
 
 const OFFLINE_URL = '/offline.html'
+// The key the shell is stored under, whatever address it was fetched for.
+const SHELL_URL = '/index.html'
+const ASSET_MANIFEST_URL = '/asset-manifest.json'
 
 const MAX_ENTRIES = {
-  [`spli7-runtime-${CACHE_VERSION}`]: 300,
-  [`spli7-images-${CACHE_VERSION}`]: 60,
+  [RUNTIME]: 300,
 }
 
 /** Deletes the oldest entries (Cache keys keep insertion order). */
@@ -57,21 +67,29 @@ async function putAndTrim(cache, cacheName, request, response) {
 
 const PRECACHE_URLS = [
   OFFLINE_URL,
+  '/boot.js',
   '/manifest.webmanifest',
   '/logo/128x128.png',
   '/logo/192x192.png',
   '/logo/512x512.png',
 ]
 
+/**
+ * Fetch a file past the HTTP cache and store it under its own address.
+ * Cloudflare Pages redirects /offline.html to /offline, and a redirected
+ * response cannot answer a navigation, so it is stored clean.
+ */
+async function precache(cache, url) {
+  const response = await fetch(new Request(url, { cache: 'reload' }))
+  if (!response.ok) throw new Error(`${url}: ${response.status}`)
+  await cache.put(url, await cleanResponse(response))
+}
+
 self.addEventListener('install', (event) => {
   event.waitUntil(
     (async () => {
       const cache = await caches.open(PRECACHE)
-      await Promise.allSettled(
-        PRECACHE_URLS.map((url) =>
-          cache.add(new Request(url, { cache: 'reload' })),
-        ),
-      )
+      await Promise.allSettled(PRECACHE_URLS.map((url) => precache(cache, url)))
       // Intentionally do NOT call skipWaiting() here. A new worker stays waiting
       // until the page posts SKIP_WAITING after the user chooses Reload.
     })(),
@@ -81,7 +99,7 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
-      const keep = new Set([PRECACHE, RUNTIME, IMAGE_CACHE])
+      const keep = new Set([PRECACHE, RUNTIME])
       const keys = await caches.keys()
       await Promise.all(
         keys.map((key) => (keep.has(key) ? undefined : caches.delete(key))),
@@ -91,22 +109,58 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+/** The addresses index.html is served at (public/_redirects). */
+function isAppRoute(pathname) {
+  return (
+    pathname === '/' ||
+    pathname === '/index.html' ||
+    pathname === '/groups' ||
+    pathname.startsWith('/groups/')
+  )
+}
+
+function isHtml(response) {
+  return (response.headers.get('content-type') || '').includes('text/html')
+}
+
+function isHashedAsset(url) {
+  return url.pathname.startsWith('/assets/')
+}
+
+function isStaticAsset(url) {
+  return (
+    url.pathname.startsWith('/logo/') ||
+    /\.(?:js|css|woff2?|ttf|otf|eot|png|svg|ico|webp|gif|jpg|jpeg|webmanifest)$/.test(
+      url.pathname,
+    )
+  )
+}
+
+/**
+ * A missing file must never be stored as if it were the file: an old name
+ * answers 404 after a deploy, and an HTML answer is no script or stylesheet.
+ */
+function isCacheableAsset(response) {
+  return Boolean(response && response.ok && !isHtml(response))
+}
+
 async function cacheFirst(request, cacheName) {
   const cached = await caches.match(request)
   if (cached) return cached
   const cache = await caches.open(cacheName)
   const response = await fetch(request)
-  if (response && response.ok)
+  if (isCacheableAsset(response))
     putAndTrim(cache, cacheName, request, response.clone()).catch(() => {})
   return response
 }
 
 async function staleWhileRevalidate(request, cacheName) {
   const cache = await caches.open(cacheName)
-  const cached = await cache.match(request)
+  // Any cache: the icons and the manifest are stored at install.
+  const cached = await caches.match(request)
   const network = fetch(request)
     .then((response) => {
-      if (response && response.ok)
+      if (isCacheableAsset(response))
         putAndTrim(cache, cacheName, request, response.clone()).catch(() => {})
       return response
     })
@@ -116,7 +170,7 @@ async function staleWhileRevalidate(request, cacheName) {
 
 /**
  * A copy of `response` without the `redirected` flag: a navigation refuses a
- * redirected response, so cached pages are stored clean under their final URL.
+ * redirected response, so the shell is stored clean.
  */
 async function cleanResponse(response) {
   const body = await response.blob()
@@ -127,94 +181,92 @@ async function cleanResponse(response) {
   })
 }
 
-async function cachePage(cache, cacheName, request, response) {
-  const key = response.redirected ? new Request(response.url) : request
-  await putAndTrim(cache, cacheName, key, await cleanResponse(response))
+async function storeShell(response) {
+  const cache = await caches.open(RUNTIME)
+  await putAndTrim(cache, RUNTIME, SHELL_URL, await cleanResponse(response))
 }
 
-const GROUP_ROOT = /^\/groups\/([^/]+)\/?$/
+const ASSET_REF = /\/assets\/[A-Za-z0-9_\-.~%@/]+?\.(?:js|css)/g
 
-async function cachedPage(cache, request) {
-  const url = new URL(request.url)
-  const exact = await cache.match(request)
-  if (exact) return exact
-  // e.g. /expenses/create?fromExpense=… → the cached plain create form.
-  const withoutSearch = await cache.match(request, { ignoreSearch: true })
-  if (withoutSearch) return withoutSearch
-  const root = url.pathname.match(GROUP_ROOT)
-  if (root) return cache.match(`/groups/${root[1]}/expenses`)
-  return undefined
+/**
+ * The stored shell, if every script and stylesheet it names is cached too.
+ * A shell without its files would be a blank page.
+ */
+async function usableShell() {
+  const cache = await caches.open(RUNTIME)
+  const shell = await cache.match(SHELL_URL)
+  if (!shell) return undefined
+  const html = await shell.clone().text()
+  const refs = [...new Set(html.match(ASSET_REF) || [])]
+  for (const ref of refs) {
+    if (!(await caches.match(ref))) return undefined
+  }
+  return shell
 }
 
-async function networkFirst(request, cacheName) {
-  const cache = await caches.open(cacheName)
+async function offlinePage() {
+  return (await caches.match(OFFLINE_URL)) || Response.error()
+}
+
+/** A navigation to an address of the app. */
+async function appPage(request) {
   try {
     const response = await fetch(request)
-    if (response && response.ok)
-      cachePage(cache, cacheName, request, response.clone()).catch(() => {})
+    if (response.ok && isHtml(response))
+      storeShell(response.clone()).catch(() => {})
     return response
-  } catch (err) {
-    const cached = await cachedPage(cache, request)
-    if (cached) return cached
-    const offline = await caches.match(OFFLINE_URL)
-    if (offline) return offline
-    throw err
+  } catch {
+    return (await usableShell()) || offlinePage()
   }
 }
 
-const STATIC_REF = /\/_next\/static\/[A-Za-z0-9_\-.~%@/]+?\.(?:js|css|woff2?)/g
+/** Any other navigation: nothing of it is cached. */
+async function otherPage(request) {
+  try {
+    return await fetch(request)
+  } catch {
+    return offlinePage()
+  }
+}
+
 const WARM_INTERVAL = 10 * 60 * 1000
-const lastWarm = new Map()
+let lastWarm = 0
 
-/** Caches a page and the hashed static files its HTML references. */
-async function warmPage(path) {
-  const cache = await caches.open(RUNTIME)
-  const response = await fetch(path, { credentials: 'same-origin' })
-  const type = response.headers.get('content-type') || ''
-  if (!response.ok || !type.includes('text/html')) return
-  const html = await response.clone().text()
-  await cachePage(cache, RUNTIME, new Request(path), response)
-  const refs = [...new Set(html.match(STATIC_REF) || [])]
-  for (const ref of refs) {
-    if (await caches.match(ref)) continue
-    try {
-      const asset = await fetch(ref)
-      if (asset.ok) await cache.put(ref, asset)
-    } catch {
-      // Best effort: a missing chunk only matters offline.
-    }
-  }
-  await trimCache(RUNTIME)
-}
-
-async function warmGroup(groupId) {
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(groupId)) return
+/**
+ * Cache the shell and the files of the current build. The manifest lists
+ * the files every language needs under `app` and the rest per language.
+ */
+async function warmApp(locale) {
   const now = Date.now()
-  if (now - (lastWarm.get(groupId) || 0) < WARM_INTERVAL) return
-  lastWarm.set(groupId, now)
-  for (const path of [
-    `/groups/${groupId}/expenses`,
-    `/groups/${groupId}/expenses/create`,
-  ]) {
-    try {
-      await warmPage(path)
-    } catch {
-      lastWarm.delete(groupId)
+  if (now - lastWarm < WARM_INTERVAL) return
+  lastWarm = now
+  try {
+    const shell = await fetch('/', { credentials: 'same-origin' })
+    if (!shell.ok || !isHtml(shell)) throw new Error('No shell')
+    await storeShell(shell)
+
+    const response = await fetch(ASSET_MANIFEST_URL, { cache: 'no-cache' })
+    if (!response.ok) throw new Error('No asset manifest')
+    const manifest = await response.json()
+    const files = [
+      ...(manifest.app || []),
+      ...((manifest.locales || {})[locale] || []),
+    ].filter((file) => typeof file === 'string' && file.startsWith('/assets/'))
+
+    const cache = await caches.open(RUNTIME)
+    for (const file of files) {
+      if (await caches.match(file)) continue
+      try {
+        const asset = await fetch(file)
+        if (isCacheableAsset(asset)) await cache.put(file, asset)
+      } catch {
+        // Best effort: a missing file only matters offline.
+      }
     }
+    await trimCache(RUNTIME)
+  } catch {
+    lastWarm = 0
   }
-}
-
-function isHashedAsset(url) {
-  return url.pathname.startsWith('/_next/static/')
-}
-
-function isStaticAsset(url) {
-  return (
-    url.pathname.startsWith('/logo/') ||
-    /\.(?:js|css|woff2?|ttf|otf|eot|png|svg|ico|webp|gif|jpg|jpeg)$/.test(
-      url.pathname,
-    )
-  )
 }
 
 self.addEventListener('fetch', (event) => {
@@ -226,12 +278,9 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) return
 
   if (request.mode === 'navigate') {
-    event.respondWith(networkFirst(request, RUNTIME))
-    return
-  }
-
-  if (url.pathname.startsWith('/_next/image')) {
-    event.respondWith(staleWhileRevalidate(request, IMAGE_CACHE))
+    event.respondWith(
+      isAppRoute(url.pathname) ? appPage(request) : otherPage(request),
+    )
     return
   }
 
@@ -249,6 +298,6 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
   const data = event.data
-  if (data && data.type === 'WARM_GROUP' && typeof data.groupId === 'string')
-    event.waitUntil(warmGroup(data.groupId))
+  if (data && data.type === 'WARM_APP' && typeof data.locale === 'string')
+    event.waitUntil(warmApp(data.locale))
 })

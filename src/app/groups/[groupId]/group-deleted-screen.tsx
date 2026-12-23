@@ -1,5 +1,3 @@
-'use client'
-
 import { Button } from '@/components/ui/button'
 import {
   Card,
@@ -9,9 +7,9 @@ import {
   CardTitle,
 } from '@/components/ui/card'
 import { useToast } from '@/components/ui/use-toast'
+import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
-import { useRouter } from 'next/navigation'
+import { useTranslations } from 'use-intl'
 
 export function GroupDeletedScreen({
   groupId,

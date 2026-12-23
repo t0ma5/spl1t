@@ -1,17 +1,32 @@
-import * as z from 'zod'
+// Checked by hand, not with zod: these lists are read on the first screen,
+// which would otherwise download zod before it can show anything.
+export type RecentGroup = { id: string; name: string }
+export type RecentGroups = RecentGroup[]
 
-export const recentGroupsSchema = z.array(
-  z.object({
-    id: z.string().min(1),
-    name: z.string(),
-  }),
-)
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
 
-export const starredGroupsSchema = z.array(z.string())
-export const archivedGroupsSchema = z.array(z.string())
+/** The stored list if every entry is a group, without unknown properties. */
+function parseRecentGroups(value: unknown): RecentGroups | null {
+  if (!Array.isArray(value)) return null
+  const groups: RecentGroups = []
+  for (const entry of value) {
+    if (!isObject(entry)) return null
+    const { id, name } = entry
+    if (typeof id !== 'string' || id.length < 1) return null
+    if (typeof name !== 'string') return null
+    groups.push({ id, name })
+  }
+  return groups
+}
 
-export type RecentGroups = z.infer<typeof recentGroupsSchema>
-export type RecentGroup = RecentGroups[number]
+function parseStringList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null
+  return value.every((entry) => typeof entry === 'string')
+    ? (value as string[])
+    : null
+}
 
 const STORAGE_KEY = 'recentGroups'
 const STARRED_GROUPS_STORAGE_KEY = 'starredGroups'
@@ -33,8 +48,7 @@ function readStoredJson(key: string): unknown {
 
 export function getRecentGroups() {
   const groupsInStorageRaw = readStoredJson(STORAGE_KEY)
-  const parseResult = recentGroupsSchema.safeParse(groupsInStorageRaw)
-  return parseResult.success ? parseResult.data : []
+  return parseRecentGroups(groupsInStorageRaw) ?? []
 }
 
 export function saveRecentGroup(group: RecentGroup) {
@@ -55,8 +69,7 @@ export function deleteRecentGroup(group: RecentGroup) {
 
 export function getStarredGroups() {
   const starredGroupsRaw = readStoredJson(STARRED_GROUPS_STORAGE_KEY)
-  const parseResult = starredGroupsSchema.safeParse(starredGroupsRaw)
-  return parseResult.success ? parseResult.data : []
+  return parseStringList(starredGroupsRaw) ?? []
 }
 
 export function starGroup(groupId: string) {
@@ -77,8 +90,7 @@ export function unstarGroup(groupId: string) {
 
 export function getArchivedGroups() {
   const archivedGroupsRaw = readStoredJson(ARCHIVED_GROUPS_STORAGE_KEY)
-  const parseResult = archivedGroupsSchema.safeParse(archivedGroupsRaw)
-  return parseResult.success ? parseResult.data : []
+  return parseStringList(archivedGroupsRaw) ?? []
 }
 
 export function archiveGroup(groupId: string) {

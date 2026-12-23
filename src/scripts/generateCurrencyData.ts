@@ -1,5 +1,5 @@
 // @ts-nocheck
-import { Locale, locales } from '@/i18n/request'
+import { Locale, locales } from '@/i18n/locales'
 import {
   Currency,
   supportedCurrencyCodeType,
@@ -37,4 +37,12 @@ const currencyList = locales.reduce((curList, locale) => {
   }
 }
 
-fs.writeFileSync('src/lib/currency-data.json', JSON.stringify(currencyList))
+// One file per language: only the active one is downloaded
+// (src/lib/currency.ts). Run `npm run prettier` afterwards.
+fs.mkdirSync('src/lib/currency-data', { recursive: true })
+for (const locale of locales) {
+  fs.writeFileSync(
+    `src/lib/currency-data/${locale}.json`,
+    JSON.stringify(currencyList[locale], null, 2) + '\n',
+  )
+}

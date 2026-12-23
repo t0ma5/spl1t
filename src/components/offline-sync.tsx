@@ -1,42 +1,14 @@
-'use client'
-
 import { useToast } from '@/components/ui/use-toast'
 import { flushOfflineQueue, isOfflineQueueSupported } from '@/lib/offline-queue'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef } from 'react'
-
-const SAVED_OFFLINE_FLAG = 'spli7-saved-offline'
-
-/** Leaves a note for the next page load to toast "Saved offline, will sync". */
-export function markSavedOffline() {
-  try {
-    sessionStorage.setItem(SAVED_OFFLINE_FLAG, '1')
-  } catch {
-    // Storage blocked: the queued row in the list still says it all.
-  }
-}
-
-function takeSavedOfflineFlag() {
-  try {
-    const value = sessionStorage.getItem(SAVED_OFFLINE_FLAG)
-    sessionStorage.removeItem(SAVED_OFFLINE_FLAG)
-    return value === '1'
-  } catch {
-    return false
-  }
-}
-
-/** Same-origin group pages that should not wait on the client router offline. */
-const GROUP_PATH = /^\/groups\/[^/]+(?:\/|$)/
+import { useLocale, useTranslations } from 'use-intl'
 
 /**
  * Replays expenses queued offline (src/lib/offline-queue.ts): on mount, when
  * the browser comes back online, when the tab becomes visible, and when the
  * group gets unlocked. Also, while online, asks the service worker to keep
- * this group's expense list and create form cached for the next offline
- * visit, and while offline turns group links into full page loads, because
- * the Next router waits for the network before a client-side navigation.
+ * the app's files cached, so the group opens on the next offline visit.
  */
 export function OfflineSync({
   groupId,
@@ -48,6 +20,7 @@ export function OfflineSync({
   const utils = trpc.useUtils()
   const { toast } = useToast()
   const t = useTranslations('Offline')
+  const locale = useLocale()
 
   const latest = useRef({ utils, toast, t })
   useEffect(() => {
@@ -79,13 +52,6 @@ export function OfflineSync({
   }, [])
 
   useEffect(() => {
-    if (takeSavedOfflineFlag()) {
-      const { toast, t } = latest.current
-      toast({ title: t('savedOffline') })
-    }
-  }, [])
-
-  useEffect(() => {
     flush()
     const onVisible = () => {
       if (document.visibilityState === 'visible') flush()
@@ -107,38 +73,10 @@ export function OfflineSync({
     if (!navigator.onLine || !('serviceWorker' in navigator)) return
     navigator.serviceWorker.ready
       .then((registration) =>
-        registration.active?.postMessage({ type: 'WARM_GROUP', groupId }),
+        registration.active?.postMessage({ type: 'WARM_APP', locale }),
       )
       .catch(() => {})
-  }, [groupId])
-
-  useEffect(() => {
-    const onClick = (event: MouseEvent) => {
-      if (navigator.onLine) return
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.metaKey ||
-        event.ctrlKey ||
-        event.shiftKey ||
-        event.altKey
-      )
-        return
-      const anchor = (event.target as Element | null)?.closest?.('a[href]')
-      if (!(anchor instanceof HTMLAnchorElement)) return
-      if (anchor.target && anchor.target !== '_self') return
-      if (anchor.hasAttribute('download')) return
-      const url = new URL(anchor.href, window.location.href)
-      if (url.origin !== window.location.origin) return
-      if (!GROUP_PATH.test(url.pathname)) return
-      // A full load goes through the service worker's cached pages.
-      event.preventDefault()
-      event.stopPropagation()
-      window.location.assign(url.href)
-    }
-    window.addEventListener('click', onClick, true)
-    return () => window.removeEventListener('click', onClick, true)
-  }, [])
+  }, [groupId, locale])
 
   return null
 }

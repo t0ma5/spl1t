@@ -1,5 +1,3 @@
-'use client'
-
 import { useCurrentGroup } from '@/app/groups/[groupId]/current-group-context'
 import { StopRecurringPopup } from '@/app/groups/[groupId]/recurring/stop-recurring-popup'
 import {
@@ -22,11 +20,10 @@ import {
   formatDateOnly,
   getCurrencyFromGroup,
 } from '@/lib/utils'
+import { Link, useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
 import { ChevronLeft, ChevronRight, Pencil } from 'lucide-react'
-import { useLocale, useTranslations } from 'next-intl'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
+import { useLocale, useTranslations } from 'use-intl'
 
 /** One series: its current occurrence, Edit / Stop, and its history (#700). */
 export function RecurringSeriesPageClient({ seriesId }: { seriesId: string }) {

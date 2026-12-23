@@ -1,0 +1,1010 @@
+{
+  "USD": {
+    "name": "Dólar americano",
+    "symbol_native": "$",
+    "symbol": "$",
+    "code": "USD",
+    "name_plural": "US dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "EUR": {
+    "name": "Euro",
+    "symbol_native": "€",
+    "symbol": "€",
+    "code": "EUR",
+    "name_plural": "euros",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "JPY": {
+    "name": "Iene japonês",
+    "symbol_native": "￥",
+    "symbol": "¥",
+    "code": "JPY",
+    "name_plural": "Japanese yen",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "AED": {
+    "name": "Dirrã dos Emirados Árabes Unidos",
+    "symbol_native": "د.إ.‏",
+    "symbol": "AED",
+    "code": "AED",
+    "name_plural": "UAE dirhams",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "AFN": {
+    "name": "Afegane afegão",
+    "symbol_native": "؋",
+    "symbol": "Af",
+    "code": "AFN",
+    "name_plural": "Afghan Afghanis",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "ALL": {
+    "name": "Lek albanês",
+    "symbol_native": "Lek",
+    "symbol": "ALL",
+    "code": "ALL",
+    "name_plural": "Albanian lekë",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "AMD": {
+    "name": "Dram armênio",
+    "symbol_native": "դր.",
+    "symbol": "AMD",
+    "code": "AMD",
+    "name_plural": "Armenian drams",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "ARS": {
+    "name": "Peso argentino",
+    "symbol_native": "$",
+    "symbol": "AR$",
+    "code": "ARS",
+    "name_plural": "Argentine pesos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "AUD": {
+    "name": "Dólar australiano",
+    "symbol_native": "$",
+    "symbol": "AU$",
+    "code": "AUD",
+    "name_plural": "Australian dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "AZN": {
+    "name": "Manat azeri",
+    "symbol_native": "ман.",
+    "symbol": "man.",
+    "code": "AZN",
+    "name_plural": "Azerbaijani manats",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BAM": {
+    "name": "Marco bósnio-herzegovino conversível",
+    "symbol_native": "KM",
+    "symbol": "KM",
+    "code": "BAM",
+    "name_plural": "Bosnia-Herzegovina convertible marks",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BDT": {
+    "name": "Taka bengalesa",
+    "symbol_native": "৳",
+    "symbol": "Tk",
+    "code": "BDT",
+    "name_plural": "Bangladeshi takas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BGN": {
+    "name": "Lev búlgaro",
+    "symbol_native": "лв.",
+    "symbol": "BGN",
+    "code": "BGN",
+    "name_plural": "Bulgarian leva",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BHD": {
+    "name": "Dinar bareinita",
+    "symbol_native": "د.ب.‏",
+    "symbol": "BD",
+    "code": "BHD",
+    "name_plural": "Bahraini dinars",
+    "rounding": 0,
+    "decimal_digits": 3
+  },
+  "BIF": {
+    "name": "Franco burundiano",
+    "symbol_native": "FBu",
+    "symbol": "FBu",
+    "code": "BIF",
+    "name_plural": "Burundian francs",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "BND": {
+    "name": "Dólar bruneano",
+    "symbol_native": "$",
+    "symbol": "BN$",
+    "code": "BND",
+    "name_plural": "Brunei dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BOB": {
+    "name": "Boliviano",
+    "symbol_native": "Bs",
+    "symbol": "Bs",
+    "code": "BOB",
+    "name_plural": "Bolivian bolivianos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BRL": {
+    "name": "Real brasileiro",
+    "symbol_native": "R$",
+    "symbol": "R$",
+    "code": "BRL",
+    "name_plural": "Brazilian reals",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BWP": {
+    "name": "Pula botsuanesa",
+    "symbol_native": "P",
+    "symbol": "BWP",
+    "code": "BWP",
+    "name_plural": "Botswanan pulas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BYN": {
+    "name": "Rublo bielorrusso",
+    "symbol_native": "руб.",
+    "symbol": "Br",
+    "code": "BYN",
+    "name_plural": "Belarusian rubles",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "BZD": {
+    "name": "Dólar belizenho",
+    "symbol_native": "$",
+    "symbol": "BZ$",
+    "code": "BZD",
+    "name_plural": "Belize dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "CAD": {
+    "name": "Dólar canadense",
+    "symbol_native": "$",
+    "symbol": "CA$",
+    "code": "CAD",
+    "name_plural": "Canadian dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "CDF": {
+    "name": "Franco congolês",
+    "symbol_native": "FrCD",
+    "symbol": "CDF",
+    "code": "CDF",
+    "name_plural": "Congolese francs",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "CHF": {
+    "name": "Franco suíço",
+    "symbol_native": "CHF",
+    "symbol": "CHF",
+    "code": "CHF",
+    "name_plural": "Swiss francs",
+    "rounding": 0.05,
+    "decimal_digits": 2
+  },
+  "CLP": {
+    "name": "Peso chileno",
+    "symbol_native": "$",
+    "symbol": "CL$",
+    "code": "CLP",
+    "name_plural": "Chilean pesos",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "CNY": {
+    "name": "Yuan chinês",
+    "symbol_native": "CN¥",
+    "symbol": "CN¥",
+    "code": "CNY",
+    "name_plural": "Chinese yuan",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "COP": {
+    "name": "Peso colombiano",
+    "symbol_native": "$",
+    "symbol": "CO$",
+    "code": "COP",
+    "name_plural": "Colombian pesos",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "CRC": {
+    "name": "Colón costarriquenho",
+    "symbol_native": "₡",
+    "symbol": "₡",
+    "code": "CRC",
+    "name_plural": "Costa Rican colóns",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "CVE": {
+    "name": "Escudo cabo-verdiano",
+    "symbol_native": "CV$",
+    "symbol": "CV$",
+    "code": "CVE",
+    "name_plural": "Cape Verdean escudos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "CZK": {
+    "name": "Coroa tcheca",
+    "symbol_native": "Kč",
+    "symbol": "Kč",
+    "code": "CZK",
+    "name_plural": "Czech Republic korunas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "DJF": {
+    "name": "Franco djibutiense",
+    "symbol_native": "Fdj",
+    "symbol": "Fdj",
+    "code": "DJF",
+    "name_plural": "Djiboutian francs",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "DKK": {
+    "name": "Coroa dinamarquesa",
+    "symbol_native": "kr",
+    "symbol": "Dkr",
+    "code": "DKK",
+    "name_plural": "Danish kroner",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "DOP": {
+    "name": "Peso dominicano",
+    "symbol_native": "RD$",
+    "symbol": "RD$",
+    "code": "DOP",
+    "name_plural": "Dominican pesos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "DZD": {
+    "name": "Dinar argelino",
+    "symbol_native": "د.ج.‏",
+    "symbol": "DA",
+    "code": "DZD",
+    "name_plural": "Algerian dinars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "EGP": {
+    "name": "Libra egípcia",
+    "symbol_native": "ج.م.‏",
+    "symbol": "EGP",
+    "code": "EGP",
+    "name_plural": "Egyptian pounds",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "ERN": {
+    "name": "Nakfa da Eritreia",
+    "symbol_native": "Nfk",
+    "symbol": "Nfk",
+    "code": "ERN",
+    "name_plural": "Eritrean nakfas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "ETB": {
+    "name": "Birr etíope",
+    "symbol_native": "Br",
+    "symbol": "Br",
+    "code": "ETB",
+    "name_plural": "Ethiopian birrs",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "GBP": {
+    "name": "Libra britânica",
+    "symbol_native": "£",
+    "symbol": "£",
+    "code": "GBP",
+    "name_plural": "British pounds sterling",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "GEL": {
+    "name": "Lari georgiano",
+    "symbol_native": "GEL",
+    "symbol": "GEL",
+    "code": "GEL",
+    "name_plural": "Georgian laris",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "GHS": {
+    "name": "Cedi ganês",
+    "symbol_native": "GH₵",
+    "symbol": "GH₵",
+    "code": "GHS",
+    "name_plural": "Ghanaian cedis",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "GNF": {
+    "name": "Franco guineano",
+    "symbol_native": "FG",
+    "symbol": "FG",
+    "code": "GNF",
+    "name_plural": "Guinean francs",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "GTQ": {
+    "name": "Quetzal guatemalense",
+    "symbol_native": "Q",
+    "symbol": "GTQ",
+    "code": "GTQ",
+    "name_plural": "Guatemalan quetzals",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "HKD": {
+    "name": "Dólar de Hong Kong",
+    "symbol_native": "$",
+    "symbol": "HK$",
+    "code": "HKD",
+    "name_plural": "Hong Kong dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "HNL": {
+    "name": "Lempira hondurenha",
+    "symbol_native": "L",
+    "symbol": "HNL",
+    "code": "HNL",
+    "name_plural": "Honduran lempiras",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "HUF": {
+    "name": "Forint húngaro",
+    "symbol_native": "Ft",
+    "symbol": "Ft",
+    "code": "HUF",
+    "name_plural": "Hungarian forints",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "IDR": {
+    "name": "Rupia indonésia",
+    "symbol_native": "Rp",
+    "symbol": "Rp",
+    "code": "IDR",
+    "name_plural": "Indonesian rupiahs",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "ILS": {
+    "name": "Sheqel novo israelita",
+    "symbol_native": "₪",
+    "symbol": "₪",
+    "code": "ILS",
+    "name_plural": "Israeli new sheqels",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "INR": {
+    "name": "Rupia indiana",
+    "symbol_native": "টকা",
+    "symbol": "Rs",
+    "code": "INR",
+    "name_plural": "Indian rupees",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "IQD": {
+    "name": "Dinar iraquiano",
+    "symbol_native": "د.ع.‏",
+    "symbol": "IQD",
+    "code": "IQD",
+    "name_plural": "Iraqi dinars",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "IRR": {
+    "name": "Rial iraniano",
+    "symbol_native": "﷼",
+    "symbol": "IRR",
+    "code": "IRR",
+    "name_plural": "Iranian rials",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "ISK": {
+    "name": "Coroa islandesa",
+    "symbol_native": "kr",
+    "symbol": "Ikr",
+    "code": "ISK",
+    "name_plural": "Icelandic krónur",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "JMD": {
+    "name": "Dólar jamaicano",
+    "symbol_native": "$",
+    "symbol": "J$",
+    "code": "JMD",
+    "name_plural": "Jamaican dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "JOD": {
+    "name": "Dinar jordaniano",
+    "symbol_native": "د.أ.‏",
+    "symbol": "JD",
+    "code": "JOD",
+    "name_plural": "Jordanian dinars",
+    "rounding": 0,
+    "decimal_digits": 3
+  },
+  "KES": {
+    "name": "Xelim queniano",
+    "symbol_native": "Ksh",
+    "symbol": "Ksh",
+    "code": "KES",
+    "name_plural": "Kenyan shillings",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "KHR": {
+    "name": "Riel cambojano",
+    "symbol_native": "៛",
+    "symbol": "KHR",
+    "code": "KHR",
+    "name_plural": "Cambodian riels",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "KMF": {
+    "name": "Franco comorense",
+    "symbol_native": "FC",
+    "symbol": "CF",
+    "code": "KMF",
+    "name_plural": "Comorian francs",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "KRW": {
+    "name": "Won sul-coreano",
+    "symbol_native": "₩",
+    "symbol": "₩",
+    "code": "KRW",
+    "name_plural": "South Korean won",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "KWD": {
+    "name": "Dinar kuwaitiano",
+    "symbol_native": "د.ك.‏",
+    "symbol": "KD",
+    "code": "KWD",
+    "name_plural": "Kuwaiti dinars",
+    "rounding": 0,
+    "decimal_digits": 3
+  },
+  "KZT": {
+    "name": "Tenge cazaque",
+    "symbol_native": "тңг.",
+    "symbol": "KZT",
+    "code": "KZT",
+    "name_plural": "Kazakhstani tenges",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "LBP": {
+    "name": "Libra libanesa",
+    "symbol_native": "ل.ل.‏",
+    "symbol": "LB£",
+    "code": "LBP",
+    "name_plural": "Lebanese pounds",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "LKR": {
+    "name": "Rupia ceilandesa",
+    "symbol_native": "SL Re",
+    "symbol": "SLRs",
+    "code": "LKR",
+    "name_plural": "Sri Lankan rupees",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "LYD": {
+    "name": "Dinar líbio",
+    "symbol_native": "د.ل.‏",
+    "symbol": "LD",
+    "code": "LYD",
+    "name_plural": "Libyan dinars",
+    "rounding": 0,
+    "decimal_digits": 3
+  },
+  "MAD": {
+    "name": "Dirrã marroquino",
+    "symbol_native": "د.م.‏",
+    "symbol": "MAD",
+    "code": "MAD",
+    "name_plural": "Moroccan dirhams",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "MDL": {
+    "name": "Leu moldávio",
+    "symbol_native": "MDL",
+    "symbol": "MDL",
+    "code": "MDL",
+    "name_plural": "Moldovan lei",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "MGA": {
+    "name": "Ariary malgaxe",
+    "symbol_native": "MGA",
+    "symbol": "MGA",
+    "code": "MGA",
+    "name_plural": "Malagasy Ariaries",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "MKD": {
+    "name": "Dinar macedônio",
+    "symbol_native": "MKD",
+    "symbol": "MKD",
+    "code": "MKD",
+    "name_plural": "Macedonian denari",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "MMK": {
+    "name": "Kyat mianmarense",
+    "symbol_native": "K",
+    "symbol": "MMK",
+    "code": "MMK",
+    "name_plural": "Myanma kyats",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "MOP": {
+    "name": "Pataca macaense",
+    "symbol_native": "MOP$",
+    "symbol": "MOP$",
+    "code": "MOP",
+    "name_plural": "Macanese patacas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "MUR": {
+    "name": "Rupia mauriciana",
+    "symbol_native": "MURs",
+    "symbol": "MURs",
+    "code": "MUR",
+    "name_plural": "Mauritian rupees",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "MXN": {
+    "name": "Peso mexicano",
+    "symbol_native": "$",
+    "symbol": "MX$",
+    "code": "MXN",
+    "name_plural": "Mexican pesos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "MYR": {
+    "name": "Ringgit malaio",
+    "symbol_native": "RM",
+    "symbol": "RM",
+    "code": "MYR",
+    "name_plural": "Malaysian ringgits",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "MZN": {
+    "name": "Metical moçambicano",
+    "symbol_native": "MTn",
+    "symbol": "MTn",
+    "code": "MZN",
+    "name_plural": "Mozambican meticals",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "NAD": {
+    "name": "Dólar namibiano",
+    "symbol_native": "N$",
+    "symbol": "N$",
+    "code": "NAD",
+    "name_plural": "Namibian dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "NGN": {
+    "name": "Naira nigeriana",
+    "symbol_native": "₦",
+    "symbol": "₦",
+    "code": "NGN",
+    "name_plural": "Nigerian nairas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "NIO": {
+    "name": "Córdoba nicaraguense",
+    "symbol_native": "C$",
+    "symbol": "C$",
+    "code": "NIO",
+    "name_plural": "Nicaraguan córdobas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "NOK": {
+    "name": "Coroa norueguesa",
+    "symbol_native": "kr",
+    "symbol": "Nkr",
+    "code": "NOK",
+    "name_plural": "Norwegian kroner",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "NPR": {
+    "name": "Rupia nepalesa",
+    "symbol_native": "नेरू",
+    "symbol": "NPRs",
+    "code": "NPR",
+    "name_plural": "Nepalese rupees",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "NZD": {
+    "name": "Dólar neozelandês",
+    "symbol_native": "$",
+    "symbol": "NZ$",
+    "code": "NZD",
+    "name_plural": "New Zealand dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "OMR": {
+    "name": "Rial omanense",
+    "symbol_native": "ر.ع.‏",
+    "symbol": "OMR",
+    "code": "OMR",
+    "name_plural": "Omani rials",
+    "rounding": 0,
+    "decimal_digits": 3
+  },
+  "PAB": {
+    "name": "Balboa panamenha",
+    "symbol_native": "B/.",
+    "symbol": "B/.",
+    "code": "PAB",
+    "name_plural": "Panamanian balboas",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "PEN": {
+    "name": "Sol peruano",
+    "symbol_native": "S/.",
+    "symbol": "S/.",
+    "code": "PEN",
+    "name_plural": "Peruvian nuevos soles",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "PHP": {
+    "name": "Peso filipino",
+    "symbol_native": "₱",
+    "symbol": "₱",
+    "code": "PHP",
+    "name_plural": "Philippine pesos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "PKR": {
+    "name": "Rupia paquistanesa",
+    "symbol_native": "₨",
+    "symbol": "PKRs",
+    "code": "PKR",
+    "name_plural": "Pakistani rupees",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "PLN": {
+    "name": "Zloti polonês",
+    "symbol_native": "zł",
+    "symbol": "zł",
+    "code": "PLN",
+    "name_plural": "Polish zlotys",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "PYG": {
+    "name": "Guarani paraguaio",
+    "symbol_native": "₲",
+    "symbol": "₲",
+    "code": "PYG",
+    "name_plural": "Paraguayan guaranis",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "QAR": {
+    "name": "Rial catariano",
+    "symbol_native": "ر.ق.‏",
+    "symbol": "QR",
+    "code": "QAR",
+    "name_plural": "Qatari rials",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "RON": {
+    "name": "Leu romeno",
+    "symbol_native": "RON",
+    "symbol": "RON",
+    "code": "RON",
+    "name_plural": "Romanian lei",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "RSD": {
+    "name": "Dinar sérvio",
+    "symbol_native": "дин.",
+    "symbol": "din.",
+    "code": "RSD",
+    "name_plural": "Serbian dinars",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "RUB": {
+    "name": "Rublo russo",
+    "symbol_native": "₽.",
+    "symbol": "RUB",
+    "code": "RUB",
+    "name_plural": "Russian rubles",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "RWF": {
+    "name": "Franco ruandês",
+    "symbol_native": "FR",
+    "symbol": "RWF",
+    "code": "RWF",
+    "name_plural": "Rwandan francs",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "SAR": {
+    "name": "Riyal saudita",
+    "symbol_native": "ر.س.‏",
+    "symbol": "SR",
+    "code": "SAR",
+    "name_plural": "Saudi riyals",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "SDG": {
+    "name": "Libra sudanesa",
+    "symbol_native": "SDG",
+    "symbol": "SDG",
+    "code": "SDG",
+    "name_plural": "Sudanese pounds",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "SEK": {
+    "name": "Coroa sueca",
+    "symbol_native": "kr",
+    "symbol": "Skr",
+    "code": "SEK",
+    "name_plural": "Swedish kronor",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "SGD": {
+    "name": "Dólar singapuriano",
+    "symbol_native": "$",
+    "symbol": "S$",
+    "code": "SGD",
+    "name_plural": "Singapore dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "SOS": {
+    "name": "Xelim somaliano",
+    "symbol_native": "Ssh",
+    "symbol": "Ssh",
+    "code": "SOS",
+    "name_plural": "Somali shillings",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "SYP": {
+    "name": "Libra síria",
+    "symbol_native": "ل.س.‏",
+    "symbol": "SY£",
+    "code": "SYP",
+    "name_plural": "Syrian pounds",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "THB": {
+    "name": "Baht tailandês",
+    "symbol_native": "฿",
+    "symbol": "฿",
+    "code": "THB",
+    "name_plural": "Thai baht",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "TND": {
+    "name": "Dinar tunisiano",
+    "symbol_native": "د.ت.‏",
+    "symbol": "DT",
+    "code": "TND",
+    "name_plural": "Tunisian dinars",
+    "rounding": 0,
+    "decimal_digits": 3
+  },
+  "TOP": {
+    "name": "Paʻanga tonganesa",
+    "symbol_native": "T$",
+    "symbol": "T$",
+    "code": "TOP",
+    "name_plural": "Tongan paʻanga",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "TRY": {
+    "name": "Lira turca",
+    "symbol_native": "₺",
+    "symbol": "TL",
+    "code": "TRY",
+    "name_plural": "Turkish Lira",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "TTD": {
+    "name": "Dólar de Trinidad e Tobago",
+    "symbol_native": "$",
+    "symbol": "TT$",
+    "code": "TTD",
+    "name_plural": "Trinidad and Tobago dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "TWD": {
+    "name": "Novo dólar taiwanês",
+    "symbol_native": "NT$",
+    "symbol": "NT$",
+    "code": "TWD",
+    "name_plural": "New Taiwan dollars",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "TZS": {
+    "name": "Xelim tanzaniano",
+    "symbol_native": "TSh",
+    "symbol": "TSh",
+    "code": "TZS",
+    "name_plural": "Tanzanian shillings",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "UAH": {
+    "name": "Hryvnia ucraniano",
+    "symbol_native": "₴",
+    "symbol": "₴",
+    "code": "UAH",
+    "name_plural": "Ukrainian hryvnias",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "UGX": {
+    "name": "Xelim ugandense",
+    "symbol_native": "USh",
+    "symbol": "USh",
+    "code": "UGX",
+    "name_plural": "Ugandan shillings",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "UYU": {
+    "name": "Peso uruguaio",
+    "symbol_native": "$",
+    "symbol": "$U",
+    "code": "UYU",
+    "name_plural": "Uruguayan pesos",
+    "rounding": 0,
+    "decimal_digits": 2
+  },
+  "UZS": {
+    "name": "Som uzbeque",
+    "symbol_native": "UZS",
+    "symbol": "UZS",
+    "code": "UZS",
+    "name_plural": "Uzbekistan som",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "VND": {
+    "name": "Dong vietnamita",
+    "symbol_native": "₫",
+    "symbol": "₫",
+    "code": "VND",
+    "name_plural": "Vietnamese dong",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "XAF": {
+    "name": "Franco CFA de BEAC",
+    "symbol_native": "FCFA",
+    "symbol": "FCFA",
+    "code": "XAF",
+    "name_plural": "CFA francs BEAC",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "XOF": {
+    "name": "Franco CFA de BCEAO",
+    "symbol_native": "CFA",
+    "symbol": "CFA",
+    "code": "XOF",
+    "name_plural": "CFA francs BCEAO",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "YER": {
+    "name": "Rial iemenita",
+    "symbol_native": "ر.ي.‏",
+    "symbol": "YR",
+    "code": "YER",
+    "name_plural": "Yemeni rials",
+    "rounding": 0,
+    "decimal_digits": 0
+  },
+  "ZAR": {
+    "name": "Rand sul-africano",
+    "symbol_native": "R",
+    "symbol": "R",
+    "code": "ZAR",
+    "name_plural": "South African rand",
+    "rounding": 0,
+    "decimal_digits": 2
+  }
+}

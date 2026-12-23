@@ -23,8 +23,8 @@ import {
 } from '@/components/ui/popover'
 import { useMediaQuery } from '@/lib/hooks'
 import { Category } from '@/lib/kv/types'
-import { useTranslations } from 'next-intl'
 import { forwardRef, useEffect, useRef, useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 type Props = {
   categories: Category[]

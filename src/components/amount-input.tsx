@@ -1,4 +1,3 @@
-'use client'
 import * as React from 'react'
 
 import { Input, InputProps } from '@/components/ui/input'

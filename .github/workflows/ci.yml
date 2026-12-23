@@ -17,3 +17,6 @@ jobs:
       - run: npm run lint
       - run: npm run check-formatting
       - run: npm test
+      # The UI (Vite, into dist) and the API bundle (Pages Functions).
+      - run: npm run build
+      - run: npm run build:api

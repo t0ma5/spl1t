@@ -1,4 +1,3 @@
-'use client'
 import { Button } from '@/components/ui/button'
 import {
   Collapsible,
@@ -22,8 +21,8 @@ import {
   type PaymentMethodType,
 } from '@/lib/payment-methods'
 import { ChevronDown, Pencil, Trash2, Wallet } from 'lucide-react'
-import { useTranslations } from 'next-intl'
 import { useId, useState } from 'react'
+import { useTranslations } from 'use-intl'
 
 /** Every field name used by a method in the registry (see messages). */
 type FieldKey = 'name' | 'iban' | 'bic' | 'phone' | 'username'

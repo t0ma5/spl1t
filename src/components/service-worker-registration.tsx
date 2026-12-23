@@ -1,9 +1,7 @@
-'use client'
-
 import { ToastAction } from '@/components/ui/toast'
 import { useToast } from '@/components/ui/use-toast'
-import { useTranslations } from 'next-intl'
 import { useEffect, useRef } from 'react'
+import { useTranslations } from 'use-intl'
 
 const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000
 

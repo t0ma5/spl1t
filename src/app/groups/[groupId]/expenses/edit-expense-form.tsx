@@ -1,9 +1,8 @@
-'use client'
 import { useToast } from '@/components/ui/use-toast'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
+import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
-import { useTranslations } from 'next-intl'
-import { useRouter } from 'next/navigation'
+import { useTranslations } from 'use-intl'
 import { ExpenseForm } from './expense-form'
 
 export function EditExpenseForm({
