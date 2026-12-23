@@ -472,7 +472,7 @@ describe('chunked import', () => {
 
   it('limits how many imports one address starts', async () => {
     const options = { headers: { 'cf-connecting-ip': '203.0.113.9' } }
-    for (let i = 0; i < 10; i++) await begin(1, options)
+    for (let i = 0; i < 3; i++) await begin(1, options)
     await expect(begin(1, options)).rejects.toMatchObject({
       data: { code: 'TOO_MANY_REQUESTS' },
     })

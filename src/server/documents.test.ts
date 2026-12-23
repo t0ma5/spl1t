@@ -284,10 +284,10 @@ describe('uploading a receipt photo', () => {
     )
   })
 
-  it('stops one address after 60 uploads in an hour', async () => {
+  it('stops one address after 20 uploads in an hour', async () => {
     const group = await createTestGroup()
     const headers = { 'cf-connecting-ip': '203.0.113.9' }
-    for (let i = 0; i < 60; i++)
+    for (let i = 0; i < 20; i++)
       expect((await upload(group.groupId, JPEG, { headers })).status).toBe(200)
     expect((await upload(group.groupId, JPEG, { headers })).status).toBe(429)
     // Another address is not held up by it.
@@ -298,7 +298,7 @@ describe('uploading a receipt photo', () => {
         })
       ).status,
     ).toBe(200)
-    expect(memory.objects.size).toBe(61)
+    expect(memory.objects.size).toBe(21)
   })
 
   it('answers 507 when the group has no room or no uploads left', async () => {

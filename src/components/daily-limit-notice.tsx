@@ -1,5 +1,10 @@
 import { useToast } from '@/components/ui/use-toast'
-import { isDatabaseLimitAnswer, nextDailyReset } from '@/lib/daily-limits'
+import {
+  HOURLY_LIMIT,
+  isDailyLimitAnswer,
+  isSaveLimitAnswer,
+  nextDailyReset,
+} from '@/lib/daily-limits'
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect } from 'react'
 import { useLocale, useTranslations } from 'use-intl'
@@ -18,12 +23,19 @@ export function useDailyResetTime() {
 }
 
 /** These show the limit themselves. */
-const OWN_MESSAGE = new Set(['groups.expenses.create', 'groups.verifyPin'])
+const OWN_MESSAGE = new Set([
+  'groups.expenses.create',
+  'groups.verifyPin',
+  'groups.import.start',
+  'groups.import.chunk',
+  'groups.import.finish',
+])
 
 /**
- * Says why nothing can be saved when the database has used up its day. In
- * one place for every form and button: some have no error text of their own,
- * and "try again" would be wrong advice.
+ * Says why nothing was saved when a limit is reached. In one place for every
+ * form and button: some have no error text of their own, and "try again"
+ * would be wrong advice. Only one toast shows at a time, so a form with its
+ * own must not show it when `isDailyLimitAnswer`.
  */
 export function DailyLimitNotice() {
   const queryClient = useQueryClient()
@@ -35,12 +47,20 @@ export function DailyLimitNotice() {
     () =>
       queryClient.getMutationCache().subscribe((event) => {
         if (event.type !== 'updated' || event.action.type !== 'error') return
-        if (!isDatabaseLimitAnswer(event.action.error)) return
+        const { error } = event.action
+        const hourly = error instanceof Error && error.message === HOURLY_LIMIT
+        if (!hourly && !isDailyLimitAnswer(error)) return
         const path = event.mutation.options.mutationKey?.[0]
         if (Array.isArray(path) && OWN_MESSAGE.has(path.join('.'))) return
+        if (hourly) {
+          toast({ description: t('hourly'), variant: 'destructive' })
+          return
+        }
         toast({
           title: t('title'),
-          description: t('notSaved', { time: resetTime() }),
+          description: t(isSaveLimitAnswer(error) ? 'saves' : 'notSaved', {
+            time: resetTime(),
+          }),
           variant: 'destructive',
         })
       }),

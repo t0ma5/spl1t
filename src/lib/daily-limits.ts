@@ -1,13 +1,21 @@
 // The free plan of D1 lets the whole Cloudflare account, every project in it,
 // write 100,000 rows a day; index entries and deletes count too. Past that
-// every write fails until 00:00 UTC. A normal save costs some 26 rows, so
-// saves never get there. Imports and purges could, and have a share each.
+// every write fails until 00:00 UTC. Imports and purges have a share each, and
+// one address may save so many expenses a day (a save costs some 26 rows in a
+// group of three).
 // Shared by the browser and the API, so nothing heavy is imported here.
 
 /** Rows a day all imports together may write (src/lib/import-quota.ts). */
 export const IMPORT_ROWS_PER_DAY = 15_000
 /** Rows a night the cleanup may delete (src/lib/jobs/cleanup.ts). */
 export const PURGE_ROWS_PER_DAY = 5_000
+
+/** Expenses one address may save, edit or delete in a UTC day. */
+export const SAVES_PER_DAY = 300
+/** What one address may start in an hour. */
+export const GROUPS_PER_HOUR = 5
+export const IMPORTS_PER_HOUR = 3
+export const UPLOADS_PER_HOUR = 20
 
 /** Most expenses one import may hold. */
 export const IMPORT_MAX_EXPENSES = 1_000
@@ -16,6 +24,8 @@ export const IMPORT_MAX_ACTIVITIES = 500
 
 /** What the API answers as the message; the browser shows it translated. */
 export const DATABASE_LIMIT = 'dailyDatabaseLimit'
+export const SAVE_LIMIT = 'dailySaveLimit'
+export const HOURLY_LIMIT = 'hourlyLimit'
 export const IMPORT_LIMIT = 'dailyImportLimit'
 export const IMPORT_TOO_LARGE = 'importTooLarge'
 
@@ -35,6 +45,16 @@ export function isDatabaseLimitError(error: unknown): boolean {
 /** True when the API answered that no write works before the next UTC day. */
 export function isDatabaseLimitAnswer(error: unknown): boolean {
   return error instanceof Error && error.message === DATABASE_LIMIT
+}
+
+/** True when this address has used up its saves of the day. */
+export function isSaveLimitAnswer(error: unknown): boolean {
+  return error instanceof Error && error.message === SAVE_LIMIT
+}
+
+/** Either of the two: saving works again after the next 00:00 UTC. */
+export function isDailyLimitAnswer(error: unknown): boolean {
+  return isDatabaseLimitAnswer(error) || isSaveLimitAnswer(error)
 }
 
 /** When the limits start again: the next 00:00 UTC. */

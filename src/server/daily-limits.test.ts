@@ -12,8 +12,11 @@ jest.mock('../lib/db/client', () =>
 
 import {
   DATABASE_LIMIT,
+  HOURLY_LIMIT,
   isDatabaseLimitError,
   nextDailyReset,
+  SAVE_LIMIT,
+  SAVES_PER_DAY,
 } from '@/lib/daily-limits'
 import { classifyError } from '@/lib/offline-queue'
 import {
@@ -95,7 +98,75 @@ describe('when D1 has used up the rows of the day', () => {
   })
 })
 
+describe('the limits of one address', () => {
+  const from = (ip: string) => ({ headers: { 'cf-connecting-ip': ip } })
+  const used = () =>
+    db.sqlite
+      .prepare(
+        "SELECT fail_count AS n, window_start AS day FROM pin_attempts WHERE group_id = 'rate-limit-save-expense'",
+      )
+      .get() as { n: number; day: number }
+
+  it('stops saves, edits and deletes for the rest of the day', async () => {
+    seedGroups(db.sqlite, [{ id: 'g', expenses: 3 }])
+    const remove = (n: number, ip: string) =>
+      mutate(
+        'groups.expenses.delete',
+        { groupId: 'g', expenseId: `g-e00000${n}` },
+        from(ip),
+      )
+    expect((await remove(0, '203.0.113.9')).status).toBe(200)
+    expect(used().n).toBe(1)
+    db.sqlite.exec(`UPDATE pin_attempts SET fail_count = ${SAVES_PER_DAY}`)
+    const refused = await remove(1, '203.0.113.9')
+    expect(refused.error).toEqual({
+      code: 'TOO_MANY_REQUESTS',
+      message: SAVE_LIMIT,
+    })
+    // A refused save writes nothing, not even a higher count.
+    expect(used().n).toBe(SAVES_PER_DAY)
+    // Reading goes on, and so does another address.
+    const read = await query(
+      'groups.expenses.list',
+      { groupId: 'g', limit: 5 },
+      from('203.0.113.9'),
+    )
+    expect(read.status).toBe(200)
+    expect((await remove(1, '203.0.113.10')).status).toBe(200)
+    // The next UTC day starts at zero.
+    db.sqlite.exec(
+      `UPDATE pin_attempts SET window_start = window_start - 86400000, fail_count = ${SAVES_PER_DAY}`,
+    )
+    expect((await remove(2, '203.0.113.9')).status).toBe(200)
+  })
+
+  it('stops new groups after five in an hour', async () => {
+    const create = (ip: string) =>
+      mutate(
+        'groups.create',
+        {
+          groupFormValues: {
+            name: 'Trip',
+            information: '',
+            currency: '€',
+            currencyCode: 'EUR',
+            participants: [{ name: 'Ada' }, { name: 'Bob' }],
+          },
+        },
+        from(ip),
+      )
+    for (let i = 0; i < 5; i++)
+      expect((await create('203.0.113.9')).status).toBe(200)
+    expect((await create('203.0.113.9')).error).toEqual({
+      code: 'TOO_MANY_REQUESTS',
+      message: HOURLY_LIMIT,
+    })
+    expect((await create('203.0.113.10')).status).toBe(200)
+  })
+})
+
 it('keeps a queued expense waiting, not failed', () => {
+  expect(classifyError(new Error(SAVE_LIMIT))).toBe('network')
   expect(classifyError(new Error(DATABASE_LIMIT))).toBe('network')
   expect(classifyError(new Error('something else'))).toBe('server')
 })

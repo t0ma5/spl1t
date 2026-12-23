@@ -316,6 +316,16 @@ export interface GroupRepository {
     now: number,
     limits: { windowMs: number; maxFailures: number; lockMs: number },
   ): Promise<PinAttemptState>
+  /**
+   * Count one use of `scope` by an address on the day that starts at
+   * `dayStart`. False, and nothing written, once `max` is reached.
+   */
+  reserveDailyUse(
+    scope: string,
+    clientKey: string,
+    dayStart: number,
+    max: number,
+  ): Promise<boolean>
   putPinAttempt(
     groupId: string,
     clientKey: string,

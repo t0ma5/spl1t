@@ -1,4 +1,5 @@
 import { EXPENSE_ID_EXISTS, isExpenseIdTaken } from '@/lib/api'
+import { IMPORTS_PER_HOUR } from '@/lib/daily-limits'
 import { assertRateLimit } from '@/lib/group-access'
 import {
   appendGroupImportChunk,
@@ -13,10 +14,6 @@ import {
 } from '@/lib/import-chunks'
 import { baseProcedure, createTRPCRouter } from '@/trpc/init'
 import { TRPCError } from '@trpc/server'
-
-// An import writes up to thousands of rows. The limit is on the start: a
-// chunk is only accepted for an import that passed it.
-const IMPORT_LIMIT = { windowMs: 60 * 60 * 1000, maxRequests: 10 }
 
 async function asImportError<T>(run: () => Promise<T>): Promise<T> {
   try {
@@ -35,7 +32,9 @@ async function asImportError<T>(run: () => Promise<T>): Promise<T> {
 const startImportProcedure = baseProcedure
   .input(importStartSchema)
   .mutation(async ({ input }) => {
-    await assertRateLimit('import-group', IMPORT_LIMIT)
+    // Only the start is limited: a chunk is accepted for an import that
+    // passed it, and its rows count against the day.
+    await assertRateLimit('import-group', IMPORTS_PER_HOUR)
     return asImportError(() => startGroupImport(input))
   })
 

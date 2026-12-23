@@ -495,15 +495,15 @@ describe('API', () => {
       )
 
       expect(counts).toEqual({
-        'expenses.create': 2,
+        'expenses.create': 3,
         'groups.get': 1,
         'expenses.list': 4,
         'balances.list': 3,
         'expenses.get': 3,
         'stats.rows': 3,
         'stats.rows, a later page': 2,
-        'expenses.update': 4,
-        'expenses.delete': 4,
+        'expenses.update': 5,
+        'expenses.delete': 5,
         verifyPin: 4,
       })
     })

@@ -1,3 +1,4 @@
+import { HOURLY_LIMIT, SAVE_LIMIT, SAVES_PER_DAY } from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import {
   issueUnlockToken,
@@ -103,13 +104,16 @@ export async function beginPinAttempt(groupId: string) {
   }
 }
 
+const HOUR_MS = 60 * 60 * 1000
+const DAY_MS = 24 * HOUR_MS
+
 /**
  * Per-address limit for anonymous writes that need no group (create, import).
  * Reuses the PIN attempt table with a scope name in place of a group id.
  */
 export async function assertRateLimit(
   scope: 'create-group' | 'import-group' | 'upload-document',
-  limits: { windowMs: number; maxRequests: number },
+  maxPerHour: number,
 ) {
   const { clientKey } = requireRequest()
   const state = await getRepository().reservePinAttempt(
@@ -117,16 +121,32 @@ export async function assertRateLimit(
     clientKey,
     Date.now(),
     {
-      windowMs: limits.windowMs,
-      maxFailures: limits.maxRequests,
-      lockMs: limits.windowMs,
+      windowMs: HOUR_MS,
+      maxFailures: maxPerHour,
+      lockMs: HOUR_MS,
     },
   )
-  if (state.failCount > limits.maxRequests) {
-    throw new TRPCError({
-      code: 'TOO_MANY_REQUESTS',
-      message: 'Too many requests. Try again later.',
-    })
+  if (state.failCount > maxPerHour) {
+    throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: HOURLY_LIMIT })
+  }
+}
+
+/**
+ * Per-address limit for saving, editing and deleting expenses, so that no
+ * single script can use up the rows D1 lets the account write in a day.
+ * Call it after the group's PIN was checked.
+ */
+export async function assertSaveLimit() {
+  const { clientKey } = requireRequest()
+  const dayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS
+  const allowed = await getRepository().reserveDailyUse(
+    'rate-limit-save-expense',
+    clientKey,
+    dayStart,
+    SAVES_PER_DAY,
+  )
+  if (!allowed) {
+    throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: SAVE_LIMIT })
   }
 }
 

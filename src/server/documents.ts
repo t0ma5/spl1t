@@ -1,3 +1,4 @@
+import { UPLOADS_PER_HOUR } from '@/lib/daily-limits'
 import {
   documentsConfigured,
   documentUrl,
@@ -127,10 +128,7 @@ export async function handleDocumentUpload({
   if (size > MAX_DOCUMENT_BYTES) return error(413, 'File too large')
 
   try {
-    await assertRateLimit('upload-document', {
-      windowMs: 60 * 60 * 1000,
-      maxRequests: 60,
-    })
+    await assertRateLimit('upload-document', UPLOADS_PER_HOUR)
   } catch (caught) {
     if (caught instanceof TRPCError && caught.code === 'TOO_MANY_REQUESTS') {
       return error(429, caught.message)

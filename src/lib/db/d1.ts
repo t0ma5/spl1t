@@ -2173,6 +2173,28 @@ export const d1Repository: GroupRepository = {
     }
   },
 
+  async reserveDailyUse(scope, clientKey, dayStart, max) {
+    const db = await getD1()
+    // A refused use writes nothing, so a flood of them costs no rows.
+    const { meta } = await db
+      .prepare(
+        `INSERT INTO pin_attempts (group_id, client_key, fail_count, window_start, locked_until)
+         VALUES (?1, ?2, 1, ?3, NULL)
+         ON CONFLICT(group_id, client_key) DO UPDATE SET
+           fail_count = CASE
+             WHEN pin_attempts.window_start = excluded.window_start
+               THEN pin_attempts.fail_count + 1
+             ELSE 1
+           END,
+           window_start = excluded.window_start
+         WHERE pin_attempts.window_start <> excluded.window_start
+            OR pin_attempts.fail_count < ?4`,
+      )
+      .bind(scope, clientKey, dayStart, max)
+      .run()
+    return meta.changes > 0
+  },
+
   async putPinAttempt(groupId, clientKey, state: PinAttemptState) {
     const db = await getD1()
     await db

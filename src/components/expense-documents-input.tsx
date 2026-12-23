@@ -115,6 +115,10 @@ export function ExpenseDocumentsInput({
         })
         return
       }
+      if (response.status === 429) {
+        toast({ description: tLimit('hourly'), variant: 'destructive' })
+        return
+      }
       if (response.status === 503) {
         toast({
           title: tLimit('title'),

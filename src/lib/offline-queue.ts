@@ -9,7 +9,7 @@
  * IndexedDB stores values with structured clone, so `expenseFormValues.
  * expenseDate` stays a Date.
  */
-import { isDatabaseLimitAnswer } from '@/lib/daily-limits'
+import { isDailyLimitAnswer } from '@/lib/daily-limits'
 import type { ExpenseFormValues } from '@/lib/schemas'
 
 const DB_NAME = 'spli7-offline'
@@ -208,7 +208,7 @@ export function isAuthError(error: unknown): boolean {
 
 export function classifyError(error: unknown): QueueErrorKind {
   // Nothing can be saved before tomorrow: wait, as without a connection.
-  if (isNetworkError(error) || isDatabaseLimitAnswer(error)) return 'network'
+  if (isNetworkError(error) || isDailyLimitAnswer(error)) return 'network'
   if (isAuthError(error)) return 'auth'
   return 'server'
 }
@@ -229,7 +229,7 @@ let flushing: Promise<FlushResult> | null = null
  * at a time; a call during a flush gets the running flush's promise.
  *
  * - success, or "Expense id already exists": removed from the queue
- * - network error, or the database is full for today: stops, item kept
+ * - network error, or a daily limit is reached: stops, item kept
  * - auth error (PIN): kept with `lastError.kind === 'auth'`, others still tried
  * - other server error: kept with `lastError.kind === 'server'`
  */

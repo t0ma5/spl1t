@@ -1,6 +1,6 @@
 import { useDailyResetTime } from '@/components/daily-limit-notice'
 import { useToast } from '@/components/ui/use-toast'
-import { isDatabaseLimitAnswer } from '@/lib/daily-limits'
+import { isDailyLimitAnswer, isSaveLimitAnswer } from '@/lib/daily-limits'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
 import {
   enqueueExpense,
@@ -113,18 +113,21 @@ export function CreateExpenseForm({
             (await queueOffline(tOffline('savedOffline')))
           )
             return
-          // The database takes nothing more today. The expense waits here
-          // like one made offline, and is sent once it works again.
-          if (isDatabaseLimitAnswer(error)) {
+          // A daily limit is reached. The expense waits here like one made
+          // offline, and is sent once saving works again.
+          if (isDailyLimitAnswer(error)) {
             const time = resetTime()
+            const own = isSaveLimitAnswer(error)
             if (
               isOfflineQueueSupported() &&
-              (await queueOffline(tLimit('queued', { time })))
+              (await queueOffline(
+                tLimit(own ? 'savesQueued' : 'queued', { time }),
+              ))
             )
               return
             toast({
               title: tLimit('title'),
-              description: tLimit('notSaved', { time }),
+              description: tLimit(own ? 'saves' : 'notSaved', { time }),
               variant: 'destructive',
             })
             return

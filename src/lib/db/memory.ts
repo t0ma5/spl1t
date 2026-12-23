@@ -727,6 +727,18 @@ export function createMemoryRepository(
       pinAttempts.set(key, next)
       return next
     },
+    async reserveDailyUse(scope, clientKey, dayStart, max) {
+      const key = `${scope}:${clientKey}`
+      const last = pinAttempts.get(key)
+      const used = last?.windowStart === dayStart ? last.failCount : 0
+      if (used >= max) return false
+      pinAttempts.set(key, {
+        failCount: used + 1,
+        windowStart: dayStart,
+        lockedUntil: null,
+      })
+      return true
+    },
     async putPinAttempt(groupId, clientKey, state) {
       pinAttempts.set(`${groupId}:${clientKey}`, { ...state })
     },

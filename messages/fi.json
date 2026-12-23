@@ -516,6 +516,9 @@
     "notSaved": "Tietokanta ei ota tänään enempää muutoksia, joten mitään ei tallennettu. Se toimii taas klo {time}.",
     "queued": "Tallennettu tälle laitteelle. Tietokannan päivän raja on täynnä; kulu lähetetään, kun avaat ryhmän klo {time} jälkeen.",
     "pin": "PIN-koodia ei voi tarkistaa nyt, koska tietokannan päivän raja on täynnä. Yritä uudelleen klo {time} jälkeen.",
-    "imports": "Tämän päivän tuontiraja on täynnä. Yritä uudelleen klo {time} jälkeen."
+    "imports": "Tämän päivän tuontiraja on täynnä. Yritä uudelleen klo {time} jälkeen.",
+    "saves": "Tämä yhteys on saavuttanut päivän rajan kulujen tallentamisessa, joten mitään ei tallennettu. Se toimii taas klo {time}.",
+    "savesQueued": "Tallennettu tälle laitteelle. Tämä yhteys on saavuttanut päivän rajan kulujen tallentamisessa; kulu lähetetään, kun avaat ryhmän klo {time} jälkeen.",
+    "hourly": "Liian monta lyhyessä ajassa. Yritä uudelleen tunnin kuluttua."
   }
 }

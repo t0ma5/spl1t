@@ -1,4 +1,5 @@
 import { useToast } from '@/components/ui/use-toast'
+import { isDailyLimitAnswer } from '@/lib/daily-limits'
 import { RuntimeFeatureFlags } from '@/lib/featureFlags'
 import { useRouter } from '@/router'
 import { trpc } from '@/trpc/client'
@@ -59,8 +60,10 @@ export function EditExpenseForm({
             expenseFormValues,
             participantId,
           })
-        } catch {
-          toast({ title: t('saveFailed'), variant: 'destructive' })
+        } catch (error) {
+          // DailyLimitNotice has said why.
+          if (!isDailyLimitAnswer(error))
+            toast({ title: t('saveFailed'), variant: 'destructive' })
           return
         }
         invalidateAfterChange()
@@ -73,8 +76,9 @@ export function EditExpenseForm({
             groupId,
             participantId,
           })
-        } catch {
-          toast({ title: t('deleteFailed'), variant: 'destructive' })
+        } catch (error) {
+          if (!isDailyLimitAnswer(error))
+            toast({ title: t('deleteFailed'), variant: 'destructive' })
           return
         }
         invalidateAfterChange()

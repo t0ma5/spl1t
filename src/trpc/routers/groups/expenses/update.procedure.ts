@@ -1,5 +1,5 @@
 import { updateExpense } from '@/lib/api'
-import { assertGroupUnlocked } from '@/lib/group-access'
+import { assertGroupUnlocked, assertSaveLimit } from '@/lib/group-access'
 import { expenseUpdateSchema } from '@/lib/schemas'
 import { baseProcedure } from '@/trpc/init'
 import * as z from 'zod'
@@ -18,6 +18,7 @@ export const updateGroupExpenseProcedure = baseProcedure
       input: { expenseId, groupId, expenseFormValues, participantId },
     }) => {
       await assertGroupUnlocked(groupId)
+      await assertSaveLimit()
       const expense = await updateExpense(
         groupId,
         expenseId,

@@ -1,4 +1,5 @@
 import { createGroup } from '@/lib/api'
+import { GROUPS_PER_HOUR } from '@/lib/daily-limits'
 import { assertRateLimit } from '@/lib/group-access'
 import { groupFormSchema } from '@/lib/schemas'
 import { baseProcedure } from '@/trpc/init'
@@ -11,10 +12,7 @@ export const createGroupProcedure = baseProcedure
     }),
   )
   .mutation(async ({ input: { groupFormValues } }) => {
-    await assertRateLimit('create-group', {
-      windowMs: 60 * 60 * 1000,
-      maxRequests: 30,
-    })
+    await assertRateLimit('create-group', GROUPS_PER_HOUR)
     const group = await createGroup(groupFormValues)
     return { groupId: group.id }
   })

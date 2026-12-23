@@ -9,6 +9,7 @@ import {
 import { importChunk } from '@/lib/chunk-reload'
 import {
   DATABASE_LIMIT,
+  HOURLY_LIMIT,
   IMPORT_LIMIT,
   IMPORT_MAX_EXPENSES,
   IMPORT_TOO_LARGE,
@@ -78,6 +79,10 @@ export function ImportGroupJsonButton({ reload }: Props) {
             time: resetTime(),
           }),
         )
+        return
+      }
+      if (detail === HOURLY_LIMIT) {
+        setError(tLimit('hourly'))
         return
       }
       if (detail === IMPORT_TOO_LARGE) {
