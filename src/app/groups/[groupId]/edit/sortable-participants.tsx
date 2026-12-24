@@ -5,9 +5,12 @@ import React from 'react'
 
 export function SortableParticipant({
   id,
+  label,
   children,
 }: {
   id: string
+  /** What the drag handle does, for screen readers. */
+  label: string
   children: React.ReactNode
 }) {
   const { attributes, listeners, setNodeRef, transform, transition } =
@@ -27,6 +30,7 @@ export function SortableParticipant({
       <div
         {...attributes}
         {...listeners}
+        aria-label={label}
         className="cursor-grab active:cursor-grabbing"
       >
         <GripVertical className="w-4 h-4 text-muted-foreground" />

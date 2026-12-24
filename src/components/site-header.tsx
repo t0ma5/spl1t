@@ -24,7 +24,11 @@ export function SiteHeader() {
           />
         </h1>
       </Link>
-      <div role="navigation" aria-label="Menu" className="flex">
+      <div
+        role="navigation"
+        aria-label={t('Accessibility.menu')}
+        className="flex"
+      >
         <ul className="flex items-center text-sm">
           <li>
             <Button

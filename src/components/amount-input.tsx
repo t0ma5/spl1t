@@ -28,6 +28,7 @@ const AmountInput = React.forwardRef<HTMLInputElement, Props>(
       value,
       onChange,
       onBlur,
+      onKeyDown,
       ...props
     },
     ref,
@@ -66,6 +67,15 @@ const AmountInput = React.forwardRef<HTMLInputElement, Props>(
           onBlur={(event) => {
             setDraft(null)
             onBlur?.(event)
+          }}
+          onKeyDown={(event) => {
+            onKeyDown?.(event)
+            // Enter submits the form without leaving the field; finish the
+            // amount first, as leaving it would.
+            // A real blur() would stop the browser from submitting.
+            if (event.key !== 'Enter') return
+            setDraft(null)
+            onBlur?.(event as unknown as React.FocusEvent<HTMLInputElement>)
           }}
         />
         {postfix !== undefined && (

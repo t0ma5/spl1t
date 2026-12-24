@@ -201,3 +201,56 @@ describe('error classification', () => {
     expect(classifyError(new Error('boom'))).toBe('server')
   })
 })
+
+describe('what the server refuses', () => {
+  const id = 'r'.repeat(21)
+  const refused = () => trpcError('Invalid input', { code: 'BAD_REQUEST' })
+  const seedOne = () =>
+    enqueueExpense({
+      groupId: 'g1',
+      expenseId: id,
+      expenseFormValues: values('R'),
+    })
+  afterEach(() => jest.restoreAllMocks())
+
+  it('is not sent again at once, but later, and then ever later', async () => {
+    await seedOne()
+    const send = jest.fn().mockRejectedValue(refused())
+    let now = 1_800_000_000_000
+    jest.spyOn(Date, 'now').mockImplementation(() => now)
+    const minute = 60_000
+
+    await flushOfflineQueue(send)
+    expect((await flushOfflineQueue(send)).remaining).toBe(1)
+    expect(send).toHaveBeenCalledTimes(1)
+
+    now += 5 * minute
+    await flushOfflineQueue(send)
+    expect(send).toHaveBeenCalledTimes(2)
+
+    now += 5 * minute
+    await flushOfflineQueue(send)
+    expect(send).toHaveBeenCalledTimes(2)
+    now += 5 * minute
+    await flushOfflineQueue(send)
+    expect(send).toHaveBeenCalledTimes(3)
+  })
+
+  it('stays discarded when it is discarded while being sent', async () => {
+    await seedOne()
+    await flushOfflineQueue(async () => {
+      await removeQueuedExpense(id)
+      throw refused()
+    })
+    expect(await listQueuedExpenses()).toEqual([])
+  })
+
+  it('does not include an HTML page in place of the API', () => {
+    const html = Object.assign(new Error('Unexpected token <'), {
+      name: 'TRPCClientError',
+      cause: new SyntaxError('Unexpected token <'),
+    })
+    expect(isNetworkError(html)).toBe(true)
+    expect(classifyError(html)).toBe('network')
+  })
+})

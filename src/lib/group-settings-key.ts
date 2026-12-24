@@ -1,3 +1,5 @@
+import { fingerprint } from '@/lib/fingerprint'
+
 type GroupSettings = {
   name: string
   information?: string | null
@@ -22,7 +24,7 @@ export const GROUP_CHANGED = 'groupChanged'
  * that, because every expense raises it.
  */
 export async function groupSettingsKey(group: GroupSettings): Promise<string> {
-  const text = JSON.stringify([
+  return fingerprint([
     group.name,
     group.information || '',
     group.currency,
@@ -35,12 +37,4 @@ export async function groupSettingsKey(group: GroupSettings): Promise<string> {
       paymentMethods ?? [],
     ]),
   ])
-  const digest = await crypto.subtle.digest(
-    'SHA-256',
-    new TextEncoder().encode(text),
-  )
-  return Array.from(new Uint8Array(digest))
-    .slice(0, 16)
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('')
 }

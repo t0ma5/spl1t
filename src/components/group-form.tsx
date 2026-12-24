@@ -78,6 +78,7 @@ export function GroupForm({
 }: Props) {
   const locale = useLocale()
   const t = useTranslations('GroupForm')
+  const tA11y = useTranslations('Accessibility')
   const form = useForm<GroupFormInput, any, GroupFormValues>({
     resolver: zodResolver(groupFormSchema),
     defaultValues: group
@@ -187,6 +188,7 @@ export function GroupForm({
     <Form {...form}>
       <form
         onSubmit={form.handleSubmit(async (values) => {
+          updateActiveUser()
           await onSubmit(values, activeUserId)
         })}
       >
@@ -484,7 +486,14 @@ export function GroupForm({
               >
                 <ul className="flex flex-col gap-2">
                   {fields.map((item, index) => (
-                    <SortableParticipant key={item.key} id={String(index)}>
+                    <SortableParticipant
+                      key={item.key}
+                      id={String(index)}
+                      label={tA11y('reorder', {
+                        name:
+                          watchedParticipants[index]?.name || String(index + 1),
+                      })}
+                    >
                       <li>
                         <FormField
                           control={form.control}
@@ -624,7 +633,6 @@ export function GroupForm({
         <div className="flex mt-4 gap-2 flex-wrap">
           <SubmitButton
             loadingContent={t(group ? 'Settings.saving' : 'Settings.creating')}
-            onClick={updateActiveUser}
           >
             <Save className="w-4 h-4 mr-2" />{' '}
             {t(group ? 'Settings.save' : 'Settings.create')}

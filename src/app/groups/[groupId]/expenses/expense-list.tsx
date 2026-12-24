@@ -110,9 +110,8 @@ const ExpenseListForSearch = ({
   const { group } = useCurrentGroup()
 
   useEffect(() => {
-    // Until we use tRPC more widely and can invalidate the cache on expense
-    // update, it's easier and safer to invalidate the cache on page load.
-    utils.groups.expenses.invalidate()
+    // Everything here that changes expenses invalidates the list itself, so
+    // it is not reloaded on each visit: that is one request per opened page.
     utils.groups.tags.invalidate()
   }, [utils])
 
@@ -125,9 +124,17 @@ const ExpenseListForSearch = ({
     data,
     isLoading: expensesAreLoading,
     fetchNextPage,
+    isError,
+    isFetchNextPageError,
+    refetch,
   } = trpc.groups.expenses.list.useInfiniteQuery(
     { groupId, limit: PAGE_SIZE, filter: searchText, tagIds, untagged },
-    { getNextPageParam: (lastPage) => lastPage.nextCursor },
+    {
+      getNextPageParam: (lastPage) => lastPage.nextCursor,
+      // Coming back to the tab reloads every opened page, one request each.
+      refetchOnWindowFocus: (query) =>
+        (query.state.data?.pages.length ?? 0) <= 1,
+    },
   )
   const expenses = data?.pages.flatMap((page) => page.expenses)
   const hasMore = data?.pages.at(-1)?.hasMore ?? false
@@ -135,8 +142,9 @@ const ExpenseListForSearch = ({
   const isLoading = expensesAreLoading || !expenses || !group
 
   useEffect(() => {
-    if (inView && hasMore && !isLoading) fetchNextPage()
-  }, [fetchNextPage, hasMore, inView, isLoading])
+    if (inView && hasMore && !isLoading && !isFetchNextPageError)
+      fetchNextPage()
+  }, [fetchNextPage, hasMore, inView, isLoading, isFetchNextPageError])
 
   const expenseDateGroups = useMemo(() => {
     if (!expenses || !group) return []
@@ -156,6 +164,9 @@ const ExpenseListForSearch = ({
       getWeekStartsOn(locale),
     )
   }, [expenses, group, locale, t])
+
+  if (isError && !expenses)
+    return <ExpensesFailed onRetry={() => void refetch()} />
 
   if (isLoading) return <ExpensesLoading />
 
@@ -210,8 +221,29 @@ const ExpenseListForSearch = ({
           </div>
         )
       })}
-      {hasMore && <ExpensesLoading ref={loadingRef} />}
+      {isFetchNextPageError ? (
+        <ExpensesFailed onRetry={() => void fetchNextPage()} />
+      ) : (
+        hasMore && <ExpensesLoading ref={loadingRef} />
+      )}
     </>
+  )
+}
+
+function ExpensesFailed({ onRetry }: { onRetry: () => void }) {
+  const t = useTranslations('Errors')
+  return (
+    <div role="alert" className="px-6 py-6 text-sm">
+      <p>{t('title')}</p>
+      <Button
+        type="button"
+        variant="link"
+        className="h-auto px-0"
+        onClick={onRetry}
+      >
+        {t('retry')}
+      </Button>
+    </div>
   )
 }
 

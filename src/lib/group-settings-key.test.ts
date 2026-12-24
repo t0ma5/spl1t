@@ -1,9 +1,17 @@
 /**
  * @jest-environment node
  */
-import { createExpense, createGroup, getGroup, updateGroup } from '@/lib/api'
+import {
+  createExpense,
+  createGroup,
+  getExpense,
+  getGroup,
+  updateExpense,
+  updateGroup,
+} from '@/lib/api'
 import { setRepositoryForTests } from '@/lib/db'
 import { createMemoryRepository } from '@/lib/db/memory'
+import { EXPENSE_CHANGED } from '@/lib/expense-key'
 import { GROUP_CHANGED, groupSettingsKey } from '@/lib/group-settings-key'
 import type { ExpenseFormValues, GroupFormValues } from '@/lib/schemas'
 
@@ -22,6 +30,43 @@ const values = (name: string, participants: { id?: string; name: string }[]) =>
     fixedExpenseDateGroups: false,
     participants,
   }) as GroupFormValues
+
+describe('saving an expense from an old copy', () => {
+  beforeEach(() => setRepositoryForTests(createMemoryRepository()))
+  afterEach(() => setRepositoryForTests(null))
+
+  it('is refused when someone else changed the expense', async () => {
+    const { id } = await createGroup(values('Trip', [{ name: 'Ada' }]))
+    const [{ id: ada }] = (await getGroup(id))!.participants
+    const form = (title: string) =>
+      ({
+        expenseDate: new Date(),
+        title,
+        category: 0,
+        amount: 100,
+        paidBy: [{ participant: ada, amount: 100 }],
+        paidFor: [{ participant: ada, shares: 1 }],
+        splitMode: 'EVENLY',
+        isReimbursement: false,
+        documents: [],
+        recurrenceRule: 'NONE',
+      }) as unknown as ExpenseFormValues
+    const { id: expenseId } = await createExpense(form('Lunch'), id)
+    const opened = (await getExpense(id, expenseId))!
+    // Another expense and an unchanged save are no reason to refuse.
+    await createExpense(form('Coffee'), id)
+    await updateExpense(id, expenseId, form('Lunch'), undefined, opened.key)
+
+    await updateExpense(id, expenseId, form('Dinner'), undefined, opened.key)
+    await expect(
+      updateExpense(id, expenseId, form('Brunch'), undefined, opened.key),
+    ).rejects.toThrow(EXPENSE_CHANGED)
+    const now = (await getExpense(id, expenseId))!
+    expect(now.title).toBe('Dinner')
+    await updateExpense(id, expenseId, form('Brunch'), undefined, now.key)
+    expect((await getExpense(id, expenseId))!.title).toBe('Brunch')
+  })
+})
 
 describe('saving group settings from an old copy', () => {
   beforeEach(() => setRepositoryForTests(createMemoryRepository()))

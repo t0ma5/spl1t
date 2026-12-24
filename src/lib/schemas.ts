@@ -389,9 +389,39 @@ function toExpenseFormValues(expense: z.output<typeof expenseFormObject>) {
   }
 }
 
-/** The expense form's schema; `keptDate` is the date of the edited expense. */
-export function expenseFormSchemaFor(keptDate?: string) {
+/**
+ * The expense form's schema; `keptDate` is the date of the edited expense.
+ * The limits above count minor units, as the API does. The form holds major
+ * units, so it gives the decimals of its currencies in `decimals`.
+ */
+export function expenseFormSchemaFor(
+  keptDate?: string,
+  decimals?: { group: number; original: (code: string) => number },
+) {
   return expenseFormObject
+    .superRefine(({ paidBy, originalAmount, originalCurrency }, ctx) => {
+      if (!decimals) return
+      const tooLarge = (major: number, digits: number) =>
+        Math.abs(major) * 10 ** digits > 10_000_000_00
+      const total = paidBy.reduce((sum, { amount }) => sum + Number(amount), 0)
+      const message = 'amountTenMillion'
+      paidBy.forEach(({ amount }, index) => {
+        if (tooLarge(Number(amount), decimals.group)) {
+          const path = ['paidBy', index, 'amount']
+          ctx.addIssue({ code: 'custom', message, path })
+        }
+      })
+      if (tooLarge(total, decimals.group)) {
+        ctx.addIssue({ code: 'custom', message, path: ['paidBy'] })
+      }
+      if (
+        originalAmount &&
+        originalCurrency &&
+        tooLarge(originalAmount, decimals.original(originalCurrency))
+      ) {
+        ctx.addIssue({ code: 'custom', message, path: ['originalAmount'] })
+      }
+    })
     .superRefine(({ expenseDate }, ctx) => {
       const message = expenseDateIssue(expenseDate, keptDate)
       if (message) {

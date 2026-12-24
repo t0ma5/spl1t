@@ -26,7 +26,14 @@ export type QueuedExpense = {
   participantId?: string
   queuedAt: number
   lastError?: { kind: QueueErrorKind; message: string }
+  /** How often the server refused it, and when it may be sent again. */
+  refusals?: number
+  nextTryAt?: number
 }
+
+/** After a refusal: 5 minutes, then twice as long each time, up to a day. */
+const RETRY_FIRST_MS = 5 * 60 * 1000
+const RETRY_MAX_MS = 24 * 60 * 60 * 1000
 
 let dbPromise: Promise<IDBDatabase> | null = null
 
@@ -160,11 +167,30 @@ export async function removeQueuedExpense(expenseId: string): Promise<void> {
   notify()
 }
 
+/** Notes why an item was not sent. One discarded meanwhile stays discarded. */
 async function setLastError(
   item: QueuedExpense,
-  lastError: QueuedExpense['lastError'],
+  lastError: NonNullable<QueuedExpense['lastError']>,
 ) {
-  await withStore('readwrite', (store) => store.put({ ...item, lastError }))
+  const next: QueuedExpense = { ...item, lastError }
+  if (lastError.kind === 'server') {
+    const refusals = (item.refusals ?? 0) + 1
+    next.refusals = refusals
+    next.nextTryAt =
+      Date.now() + Math.min(RETRY_FIRST_MS * 2 ** (refusals - 1), RETRY_MAX_MS)
+  }
+  const db = await openDb()
+  const tx = db.transaction(STORE, 'readwrite')
+  const store = tx.objectStore(STORE)
+  await new Promise<void>((resolve, reject) => {
+    tx.oncomplete = () => resolve()
+    tx.onerror = () => reject(tx.error)
+    tx.onabort = () => reject(tx.error)
+    const existing = store.getKey(item.expenseId)
+    existing.onsuccess = () => {
+      if (existing.result !== undefined) store.put(next)
+    }
+  })
 }
 
 // --- error classification -------------------------------------------------
@@ -178,18 +204,15 @@ type MaybeTrpcError = {
 }
 
 /**
- * True when the request never got a server answer: fetch's TypeError, or a
- * TRPCClientError that wraps one (no `data`/`shape` from the server).
+ * True when the API itself never answered: fetch's TypeError, or a
+ * TRPCClientError without `data`/`shape`. That is also what an HTML page
+ * gives, which the host sends in place of the API when it is over its limit.
  */
 export function isNetworkError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false
   if (error instanceof TypeError) return true
   const err = error as MaybeTrpcError
-  if (err.name === 'TRPCClientError') {
-    if (err.data || err.shape) return false
-    return err.cause instanceof TypeError || err.cause === undefined
-  }
-  return false
+  return err.name === 'TRPCClientError' && !err.data && !err.shape
 }
 
 export function isDuplicateExpenseError(error: unknown): boolean {
@@ -231,7 +254,8 @@ let flushing: Promise<FlushResult> | null = null
  * - success, or "Expense id already exists": removed from the queue
  * - network error, or a daily limit is reached: stops, item kept
  * - auth error (PIN): kept with `lastError.kind === 'auth'`, others still tried
- * - other server error: kept with `lastError.kind === 'server'`
+ * - other server error: kept with `lastError.kind === 'server'`, and not
+ *   sent again before `nextTryAt`
  */
 export function flushOfflineQueue(
   send: (item: QueuedExpense) => Promise<unknown>,
@@ -243,6 +267,10 @@ export function flushOfflineQueue(
     const items = await listQueuedExpenses()
     for (let i = 0; i < items.length; i++) {
       const item = items[i]
+      if (item.nextTryAt !== undefined && item.nextTryAt > Date.now()) {
+        remaining++
+        continue
+      }
       try {
         await send(item)
       } catch (error) {

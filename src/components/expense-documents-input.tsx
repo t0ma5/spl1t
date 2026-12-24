@@ -29,6 +29,8 @@ type Props = {
   groupId: string
   documents: ExpenseFormValues['documents']
   updateDocuments: (documents: ExpenseFormValues['documents']) => void
+  /** Tells the form that an upload runs: saving now would lose the photo. */
+  onUploadingChange: (uploading: boolean) => void
 }
 
 /** Larger photos are scaled down in the browser before upload. */
@@ -69,12 +71,19 @@ export function ExpenseDocumentsInput({
   groupId,
   documents,
   updateDocuments,
+  onUploadingChange,
 }: Props) {
   const locale = useLocale()
   const t = useTranslations('ExpenseDocumentsInput')
   const tLimit = useTranslations('DailyLimit')
   const resetTime = useDailyResetTime()
-  const [pending, setPending] = useState(false)
+  // A count: "Retry" in an old message can start a second upload.
+  const [uploads, setUploads] = useState(0)
+  const pending = uploads > 0
+  useEffect(() => {
+    onUploadingChange(pending)
+    return () => onUploadingChange(false)
+  }, [pending, onUploadingChange])
   const [online, setOnline] = useState(true)
   const inputRef = useRef<HTMLInputElement>(null)
   const { toast } = useToast()
@@ -97,7 +106,7 @@ export function ExpenseDocumentsInput({
 
   const upload = async (file: File) => {
     try {
-      setPending(true)
+      setUploads((count) => count + 1)
       const { blob, width, height } = await resizeImage(file)
       if (blob.size > MAX_UPLOAD_SIZE) throw new Error('Image still too large')
       // The body is the file itself, so the API can pass it on to storage
@@ -146,7 +155,7 @@ export function ExpenseDocumentsInput({
         ),
       })
     } finally {
-      setPending(false)
+      setUploads((count) => count - 1)
     }
   }
 
@@ -235,7 +244,14 @@ export function DocumentThumbnail({
   }, [api])
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        // It starts at this photo again, wherever it was closed last time.
+        if (next) setCurrent(documents.indexOf(document))
+        setOpen(next)
+      }}
+    >
       <DialogTrigger asChild>
         <Button
           type="button"

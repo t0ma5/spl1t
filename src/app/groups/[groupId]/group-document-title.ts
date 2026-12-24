@@ -10,6 +10,13 @@ export function titleWithGroupName(title: string, groupName: string): string {
   return `${title.slice(0, -SITE_SUFFIX.length)}${groupSuffix}`
 }
 
+/** The title without the group name again, for when the group is renamed. */
+export function titleWithoutGroupName(title: string, groupName: string) {
+  const groupSuffix = ` · ${groupName}${SITE_SUFFIX}`
+  if (!title.endsWith(groupSuffix)) return title
+  return `${title.slice(0, -groupSuffix.length)}${SITE_SUFFIX}`
+}
+
 /**
  * Put the group name into the page title. Each page writes its own title
  * (PageTitle in src/app/app.tsx), so the name is added here, and added again
@@ -29,6 +36,9 @@ export function useGroupDocumentTitle(groupName: string | undefined) {
       subtree: true,
       characterData: true,
     })
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      document.title = titleWithoutGroupName(document.title, groupName)
+    }
   }, [groupName])
 }

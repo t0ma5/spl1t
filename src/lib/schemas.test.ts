@@ -3,9 +3,43 @@ import {
   EXPENSE_NOTES_MAX,
   GROUP_INFORMATION_MAX,
   expenseFormSchema,
+  expenseFormSchemaFor,
   groupFormSchema,
   groupImportSchema,
 } from './schemas'
+
+describe('the largest amount, in the units the form holds', () => {
+  const messages = (overrides: Record<string, unknown>, digits = 2) => {
+    const result = expenseFormSchemaFor(undefined, {
+      group: digits,
+      original: (code) => (code === 'JPY' ? 0 : 2),
+    }).safeParse({ ...expenseForm(overrides), expenseDate: new Date() })
+    return result.success ? [] : result.error.issues.map((i) => i.message)
+  }
+  const paid = (amount: number) => ({
+    paidBy: [{ participant: 'ada', amount }],
+  })
+
+  it('is ten million with two decimals', () => {
+    expect(messages(paid(10_000_000))).toEqual([])
+    expect(messages(paid(10_000_001))).toContain('amountTenMillion')
+    expect(messages(paid(-10_000_001))).toContain('amountTenMillion')
+  })
+
+  it('follows the decimals of the currency', () => {
+    expect(messages(paid(10_000_001), 0)).toEqual([])
+    expect(messages(paid(1_000_001), 3)).toContain('amountTenMillion')
+  })
+
+  it('covers the original amount in its own currency', () => {
+    const original = (originalCurrency: string) => ({
+      originalAmount: 50_000_000,
+      originalCurrency,
+    })
+    expect(messages(original('JPY'))).toEqual([])
+    expect(messages(original('USD'))).toContain('amountTenMillion')
+  })
+})
 
 function groupForm(information?: string) {
   return {

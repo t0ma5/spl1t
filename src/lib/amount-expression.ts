@@ -1,3 +1,6 @@
+/** Minus in front of a parenthesis. Binds tighter than * and /. */
+const NEGATE = 'neg'
+
 /**
  * Safely evaluate a basic arithmetic expression (+ - * / and parentheses).
  * Returns null if the expression is invalid or not a finite number.
@@ -34,11 +37,11 @@ export function evaluateAmountExpression(input: string): number | null {
       if (
         ch === '-' &&
         (tokens.length === 0 ||
-          ['+', '-', '*', '/', '('].includes(tokens[tokens.length - 1]))
+          ['+', '-', '*', '/', '(', NEGATE].includes(tokens[tokens.length - 1]))
       ) {
         let j = i + 1
         if (j < normalized.length && normalized[j] === '(') {
-          tokens.push('-1', '*')
+          tokens.push(NEGATE)
           i++
           continue
         }
@@ -67,12 +70,15 @@ export function evaluateAmountExpression(input: string): number | null {
       '-': 1,
       '*': 2,
       '/': 2,
+      [NEGATE]: 3,
     }
     const output: string[] = []
     const ops: string[] = []
     for (const token of tokens) {
       if (/^-?\d+(\.\d+)?$/.test(token)) {
         output.push(token)
+      } else if (token === NEGATE) {
+        ops.push(token)
       } else if (token in precedence) {
         while (
           ops.length &&
@@ -107,6 +113,11 @@ export function evaluateAmountExpression(input: string): number | null {
         continue
       }
       const b = stack.pop()
+      if (token === NEGATE) {
+        if (b === undefined) return null
+        stack.push(-b)
+        continue
+      }
       const a = stack.pop()
       if (a === undefined || b === undefined) return null
       let result: number

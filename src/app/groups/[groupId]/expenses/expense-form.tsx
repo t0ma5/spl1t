@@ -53,7 +53,6 @@ import { randomId } from '@/lib/randomId'
 import {
   EXPENSE_NOTES_MAX,
   ExpenseFormInput,
-  expenseFormSchema,
   expenseFormSchemaFor,
   ExpenseFormValues,
   RECURRENCE_INTERVAL_MAX,
@@ -369,8 +368,12 @@ export function ExpenseForm({
   const reimbursementTo = searchParams.get('to')
   const keptDate = expense && formatDate(expense.expenseDate as Date)
   const schema = useMemo(
-    () => (keptDate ? expenseFormSchemaFor(keptDate) : expenseFormSchema),
-    [keptDate],
+    () =>
+      expenseFormSchemaFor(keptDate || undefined, {
+        group: groupCurrency.decimal_digits,
+        original: (code) => getCurrency(code, 'en-US', 'Custom').decimal_digits,
+      }),
+    [keptDate, groupCurrency.decimal_digits],
   )
   const form = useForm<ExpenseFormInput, any, ExpenseFormValues>({
     resolver: zodResolver(schema),
@@ -468,6 +471,7 @@ export function ExpenseForm({
   })
   const recurrenceRule = form.watch('recurrenceRule')
   const [isCategoryLoading, setCategoryLoading] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const categoryGuessRequest = useRef(0)
   const activeUserId = useActiveUser(group.id)
 
@@ -680,9 +684,11 @@ export function ExpenseForm({
     !!form.formState.defaultValues?.conversionRate,
   )
 
+  // Without a rate for this currency and date the field is empty: the rate of
+  // the currency chosen before must not convert this one.
   useEffect(() => {
-    if (!usingCustomConversionRate && exchangeRate.data) {
-      form.setValue('conversionRate', exchangeRate.data)
+    if (!usingCustomConversionRate) {
+      form.setValue('conversionRate', (exchangeRate.data ?? '') as any)
     }
   }, [exchangeRate.data, usingCustomConversionRate])
 
@@ -694,6 +700,7 @@ export function ExpenseForm({
     // marking the field dirty, so opening the form changes nothing.
     if (
       !form.getFieldState('originalAmount').isTouched &&
+      !form.getFieldState('originalAmount').isDirty &&
       !form.getFieldState('conversionRate').isDirty
     )
       return
@@ -745,6 +752,7 @@ export function ExpenseForm({
     form.watch('originalAmount'),
     form.watch('conversionRate'),
     form.getFieldState('originalAmount').isTouched,
+    form.getFieldState('originalAmount').isDirty,
     form.getFieldState('conversionRate').isDirty,
     convertFromGroupCurrency,
     conversionRequired,
@@ -967,7 +975,30 @@ export function ExpenseForm({
                         currencies={defaultCurrencyList(locale, '')}
                         defaultValue={form.watch(field.name) ?? ''}
                         isLoading={false}
-                        onValueChange={(v) => onChange(v)}
+                        onValueChange={(v) => {
+                          if (v !== form.getValues('originalCurrency')) {
+                            // A rate typed for, or saved with, the other
+                            // currency means nothing for this one.
+                            setUsingCustomConversionRate(false)
+                            form.setValue('conversionRate', '' as any, {
+                              shouldDirty: true,
+                            })
+                            // Neither does the amount converted from it. It
+                            // comes back with the new rate, if there is one.
+                            if (
+                              conversionRequired &&
+                              v !== group.currencyCode &&
+                              !convertFromGroupCurrency &&
+                              form.getValues('originalAmount') &&
+                              form.getValues('paidBy').length === 1
+                            ) {
+                              form.setValue('paidBy.0.amount', '' as any, {
+                                shouldDirty: true,
+                              })
+                            }
+                          }
+                          onChange(v)
+                        }}
                       />
                     ) : (
                       <Input
@@ -1155,7 +1186,11 @@ export function ExpenseForm({
                                   onValueChange={pField.onChange}
                                   value={pField.value || entry.participant}
                                 >
-                                  <SelectTrigger>
+                                  <SelectTrigger
+                                    aria-label={t(
+                                      `${sExpense}.paidByField.label`,
+                                    )}
+                                  >
                                     <SelectValue
                                       placeholder={t(
                                         `${sExpense}.paidByField.placeholder`,
@@ -1187,8 +1222,19 @@ export function ExpenseForm({
                                     prefix={group.currency}
                                     decimalDigits={groupCurrency.decimal_digits}
                                     value={aField.value ?? ''}
+                                    aria-label={t('amountField.label')}
                                     onChange={(amount) => {
-                                      aField.onChange(amount)
+                                      // A plain number gets the decimals the
+                                      // currency has; a formula is rounded
+                                      // below.
+                                      aField.onChange(
+                                        /^-?\d*\.\d+$/.test(amount)
+                                          ? limitAmountDecimals(
+                                              amount,
+                                              groupCurrency,
+                                            )
+                                          : amount,
+                                      )
                                     }}
                                     onBlur={() => {
                                       aField.onBlur()
@@ -1642,6 +1688,7 @@ export function ExpenseForm({
                                           <Input
                                             key={String(!isSelected)}
                                             className="text-base w-[80px] -my-2"
+                                            aria-label={`${name}: ${originalCurrency.code || originalCurrency.symbol}`}
                                             type="text"
                                             inputMode="decimal"
                                             disabled={!isSelected}
@@ -1742,6 +1789,15 @@ export function ExpenseForm({
                                         <Input
                                           key={String(!isSelected)}
                                           className="text-base w-[80px] -my-2"
+                                          aria-label={`${name}: ${
+                                            form.getValues().splitMode ===
+                                            'BY_SHARES'
+                                              ? t('shares')
+                                              : form.getValues().splitMode ===
+                                                  'BY_PERCENTAGE'
+                                                ? '%'
+                                                : group.currency
+                                          }`}
                                           type="text"
                                           disabled={!isSelected}
                                           value={cleared ? '' : row?.shares}
@@ -1916,6 +1972,7 @@ export function ExpenseForm({
                     groupId={group.id}
                     documents={field.value ?? []}
                     updateDocuments={field.onChange}
+                    onUploadingChange={setUploading}
                   />
                 )}
               />
@@ -1924,7 +1981,10 @@ export function ExpenseForm({
         )}
 
         <div className="flex mt-4 gap-2">
-          <SubmitButton loadingContent={t(isCreate ? 'creating' : 'saving')}>
+          <SubmitButton
+            loadingContent={t(isCreate ? 'creating' : 'saving')}
+            disabled={uploading}
+          >
             <Save className="w-4 h-4 mr-2" />
             {t(isCreate ? 'create' : 'save')}
           </SubmitButton>

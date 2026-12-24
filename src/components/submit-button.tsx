@@ -7,10 +7,15 @@ type Props = {
   loadingContent: ReactNode
 } & ButtonProps
 
-export function SubmitButton({ children, loadingContent, ...props }: Props) {
+export function SubmitButton({
+  children,
+  loadingContent,
+  disabled,
+  ...props
+}: Props) {
   const { isSubmitting } = useFormState()
   return (
-    <Button type="submit" disabled={isSubmitting} {...props}>
+    <Button type="submit" disabled={isSubmitting || disabled} {...props}>
       {isSubmitting ? (
         <>
           <Loader2 className="w-4 h-4 mr-2 animate-spin" /> {loadingContent}
