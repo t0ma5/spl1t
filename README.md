@@ -115,7 +115,7 @@ At its daily limit of saves an address gets the same treatment: new expenses wai
 
 A request that is refused writes nothing. An IPv6 network (/64) counts as one address. The API answers only on the real domain, not on `*.pages.dev`: every old deployment keeps such an address, with the live database behind it.
 
-**Not guarded:** someone who uses many addresses can use up the 40,000 rows of all saves, and then nobody saves until the reset, but the other projects keep their rows. A flood of plain requests can still use up the 100,000 requests of the account; only a firewall rule can stop that. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
+**Not guarded:** someone who uses many addresses can use up the 40,000 rows of all saves, and then nobody saves until the reset, but the other projects keep their rows. A flood of plain requests can still use up the 100,000 requests of the account; the firewall rule stops simple bots before they count, but not one that copies the headers of a browser. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
 
 The limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`. Cloudflare's own lists: [Workers](https://developers.cloudflare.com/workers/platform/limits/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/).
 
@@ -253,7 +253,7 @@ The API is a set of Cloudflare Pages Functions, on the routes listed in `static/
 - **My groups** reads the balances of up to 100 groups in one query (`groups.balances.forUser`), with the PIN rule of every read: a group with a PIN that this browser has not unlocked is left out.
 - **Size**: `npm run build:api` bundles the Functions and prints what the bundle is made of (325 kB, 103 kB gzipped). `npm run build:jobs` does the same for the jobs Worker (218 kB, 68 kB gzipped).
 
-Cloudflare counts every Function call against one daily limit shared by all projects of the account (100,000 on Free). Only the routes in `static/_routes.json` reach a Function; add new ones there. A made-up `/api/` path gets the static 404 and costs nothing. On the custom domain a firewall rule also blocks `/api/trpc` requests that do not come from the app's own pages.
+Cloudflare counts every Function call against one daily limit shared by all projects of the account (100,000 on Free). Only the routes in `static/_routes.json` reach a Function; add new ones there. A made-up `/api/` path gets the static 404 and costs nothing. On the custom domain a firewall rule also blocks every `/api/` request that does not come from the app's own pages.
 
 ## Extra UX (this fork)
 
@@ -405,6 +405,7 @@ Never rename or edit a migration file that was applied: D1 records them by file 
 
 - `GET /api/health/readiness` or `GET /api/health` — API ready: a read-only D1 probe and the configuration (`PIN_SECRET`); 503 says which one fails. It also says whether receipts are on and how old the last complete backup is (reported, not judged: a late backup does not make the API unhealthy)
 - `GET /api/health/liveness` — the Function runs, nothing else is checked
+- On the live address the firewall rule lets these through only from the site's own pages: open the site and run `await (await fetch('/api/health')).json()` in the browser console. An outside monitor gets 403
 
 ## Credits
 
