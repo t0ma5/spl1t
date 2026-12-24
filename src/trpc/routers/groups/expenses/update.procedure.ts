@@ -1,5 +1,6 @@
 import { ExpenseChangedError, updateExpense } from '@/lib/api'
 import { updateExpenseRows } from '@/lib/daily-limits'
+import { getRepository } from '@/lib/db'
 import {
   assertGroupUnlocked,
   assertSaveLimit,
@@ -33,7 +34,11 @@ export const updateGroupExpenseProcedure = baseProcedure
     }) => {
       await assertGroupUnlocked(groupId)
       await assertSaveLimit(
-        updateExpenseRows(expenseFormValues, await countPeople(groupId)),
+        updateExpenseRows(
+          expenseFormValues,
+          await countPeople(groupId),
+          await getRepository().countTagLinks({ expenseId }),
+        ),
       )
       const expense = await updateExpense(
         groupId,

@@ -416,6 +416,16 @@ export function createMemoryRepository(
         a.name.localeCompare(b.name),
       )
     },
+    async countTagLinks(of) {
+      let count = 0
+      for (const group of groups.values())
+        for (const expense of group.expenses)
+          if ('tagId' in of)
+            count += (expense.tags ?? []).some((t) => t.id === of.tagId) ? 1 : 0
+          else if (expense.id === of.expenseId)
+            count += expense.tags?.length ?? 0
+      return count
+    },
     async deleteTag(groupId, tagId) {
       const group = groups.get(groupId)
       if (!group || group.deletedAt) return false

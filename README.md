@@ -92,7 +92,7 @@ The app is built to stay inside the free plan. The daily and monthly limits are 
 | R2 storage | 10 GB | Photo uploads stop at 8 GB |
 | R2 writes | 1 million a month | At most 20,000 photo uploads in 30 days |
 
-Rows written is the limit to watch. Deletes and index entries count too: saving one expense in a group of three costs about 28 rows, an imported expense about 12, and every further person adds some 6 rows to a save. So a group has at most 10 people, and the guards count rows, estimated a little high, and not saves. Load tests belong on the local database: on 23 December 2026 one on the real database used up the day for every project of the account.
+Rows written is the limit to watch. Deletes and index entries count too: saving one expense in a group of three costs about 28 rows, an imported expense about 12, and every further person adds some 6 rows to a save. `src/server/row-budget.test.ts` runs every write on a real D1 engine and fails when one costs more rows than it counts, or when a refused one costs any (`SHOW_ROWS=1 npx jest row-budget` prints the numbers). So a group has at most 10 people, and the guards count rows, estimated a little high, and not saves. Load tests belong on the local database: on 23 December 2026 one on the real database used up the day for every project of the account.
 
 | Daily guard | Limit |
 | --- | --- |

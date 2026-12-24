@@ -158,6 +158,8 @@ export interface GroupRepository {
   ): Promise<UserBalanceRow[]>
   /** The group's tags, by name. */
   listTags(groupId: string): Promise<{ id: string; name: string }[]>
+  /** How many tags an expense has, or how many expenses a tag is on. */
+  countTagLinks(of: { expenseId: string } | { tagId: string }): Promise<number>
   /**
    * Delete one tag of the group and unlink it from every expense. False when
    * the group is gone or has no such tag.

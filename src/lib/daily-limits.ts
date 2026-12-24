@@ -120,11 +120,19 @@ const SAVE_BASE_ROWS = 14
 
 type ExpenseSize = Parameters<typeof importExpenseRows>[0]
 
+/** A tag the group does not have yet, besides its link to the expense. */
+const NEW_TAG_ROWS = 3
+
 /** Rows of saving a new expense: its own, and the balance of everyone on it. */
 export function createExpenseRows(expense: ExpenseSize): number {
+  // The form sends the id of a tag the group already has.
+  const newTags = (expense.tags ?? []).filter(
+    (tag) => !(tag as { id?: string | null }).id,
+  )
   return (
     SAVE_BASE_ROWS +
     importExpenseRows(expense) +
+    NEW_TAG_ROWS * newTags.length +
     2 * ((expense.paidBy?.length ?? 1) + expense.paidFor.length)
   )
 }
@@ -134,7 +142,8 @@ export function occurrenceRows(expenses: ExpenseSize[]): number {
   const people = Math.max(0, ...expenses.map((e) => e.paidFor.length))
   return expenses.reduce(
     (sum, expense) => sum + importExpenseRows(expense),
-    SAVE_BASE_ROWS + 4 * people,
+    // The expense that is copied is written again, too.
+    SAVE_BASE_ROWS + 6 + 4 * people,
   )
 }
 
@@ -146,15 +155,25 @@ export function deleteExpenseRows(people: number): number {
   return SAVE_BASE_ROWS + 10 + 4 * people
 }
 
-/** Rows of an edit: the old payers and shares go, the new ones come. */
+/**
+ * Rows of an edit: the old payers, shares and tags go, the new ones come.
+ * `oldTags` is how many tags the expense has now.
+ */
 export function updateExpenseRows(
   expense: ExpenseSize,
   people: number,
+  oldTags = 0,
 ): number {
   return (
-    createExpenseRows(expense) + 2 * (expense.paidBy?.length ?? 1) + 2 * people
+    createExpenseRows(expense) +
+    2 * (expense.paidBy?.length ?? 1) +
+    2 * people +
+    4 * oldTags
   )
 }
+
+/** Rows of deleting a tag that `links` expenses have. */
+export const deleteTagRows = (links: number) => SMALL_WRITE_ROWS + links
 
 /** Rows of creating a group, or of changing its name, people or PIN. */
 export function groupRows(people: number): number {
@@ -173,9 +192,22 @@ export function importChunkRows(chunk: {
   expenses?: Parameters<typeof importExpenseRows>[0][]
   activities?: unknown[]
 }): number {
-  return (chunk.expenses ?? []).reduce(
+  const expenses = chunk.expenses ?? []
+  const tagNames = new Set(
+    expenses.flatMap((expense) =>
+      (expense.tags ?? []).map((tag) =>
+        (typeof tag === 'string'
+          ? tag
+          : String((tag as { name?: string }).name)
+        ).toLowerCase(),
+      ),
+    ),
+  )
+  return expenses.reduce(
     (sum, expense) => sum + importExpenseRows(expense),
-    CHUNK_ROWS + ACTIVITY_ROWS * (chunk.activities?.length ?? 0),
+    CHUNK_ROWS +
+      ACTIVITY_ROWS * (chunk.activities?.length ?? 0) +
+      NEW_TAG_ROWS * tagNames.size,
   )
 }
 

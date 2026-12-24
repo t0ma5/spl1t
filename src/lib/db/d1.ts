@@ -1608,6 +1608,17 @@ export const d1Repository: GroupRepository = {
       .sort((a, b) => a.name.localeCompare(b.name))
   },
 
+  async countTagLinks(of) {
+    const db = await getD1()
+    const [column, id] =
+      'tagId' in of ? ['tag_id', of.tagId] : ['expense_id', of.expenseId]
+    const row = await db
+      .prepare(`SELECT COUNT(*) AS n FROM expense_tags WHERE ${column} = ?`)
+      .bind(id)
+      .first<{ n: number }>()
+    return Number(row?.n ?? 0)
+  },
+
   async deleteTag(groupId, tagId) {
     const db = await getD1()
     // The link rows go first and explicitly, so this does not depend on

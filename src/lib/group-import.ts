@@ -1,4 +1,5 @@
 import {
+  groupRows,
   IMPORT_LIMIT,
   IMPORT_MAX_ACTIVITIES,
   IMPORT_MAX_EXPENSES,
@@ -76,7 +77,11 @@ export async function startGroupImport(values: ImportStartValues) {
   if (values.rows > IMPORT_ROWS_PER_DAY) {
     throw new ImportError('BAD_REQUEST', IMPORT_TOO_LARGE)
   }
-  if (!(await importRowsFit(values.rows))) {
+  if (
+    !(await importRowsFit(values.rows)) ||
+    // The group itself; each chunk counts its own rows.
+    !(await reserveImportRows(groupRows(values.participants.length)))
+  ) {
     throw new ImportError('TOO_MANY_REQUESTS', IMPORT_LIMIT)
   }
 

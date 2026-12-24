@@ -540,7 +540,7 @@ describe('API', () => {
         'expenses.get': 3,
         'stats.rows': 3,
         'stats.rows, a later page': 2,
-        'expenses.update': 5,
+        'expenses.update': 6,
         'expenses.delete': 5,
         verifyPin: 5,
       })
