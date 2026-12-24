@@ -1,5 +1,5 @@
 import { evaluateAmountExpression } from '@/lib/amount-expression'
-import { IMPORT_MAX_EXPENSES } from '@/lib/daily-limits'
+import { IMPORT_MAX_EXPENSES, MAX_PEOPLE } from '@/lib/daily-limits'
 import type { SplitMode } from '@/lib/kv/types'
 import {
   parsePaymentMethods,
@@ -40,7 +40,7 @@ export const groupFormSchema = z
         }),
       )
       .min(1)
-      .max(100),
+      .max(MAX_PEOPLE),
   })
   .superRefine(({ participants, newPin, clearPin }, ctx) => {
     participants.forEach((participant, i) => {
@@ -679,7 +679,10 @@ export const groupImportSchema = z
     defaultSplitMode: z
       .enum(['EVENLY', 'BY_SHARES', 'BY_PERCENTAGE', 'BY_AMOUNT'])
       .nullish(),
-    participants: z.array(importParticipantSchema).min(1).max(100),
+    participants: z
+      .array(importParticipantSchema)
+      .min(1)
+      .max(MAX_PEOPLE, `At most ${MAX_PEOPLE} people per group`),
     expenses: z.array(importExpenseSchema).max(IMPORT_MAX_EXPENSES).default([]),
     activities: z
       .array(importActivitySchema)

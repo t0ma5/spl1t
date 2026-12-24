@@ -1,17 +1,26 @@
 // The free plan of D1 lets the whole Cloudflare account, every project in it,
 // write 100,000 rows a day; index entries and deletes count too. Past that
-// every write fails until 00:00 UTC. Imports and purges have a share each, and
-// one address may save so many expenses a day (a save costs some 26 rows in a
-// group of three).
+// every write fails until 00:00 UTC. So everything that writes much has a share
+// of its own, counted in rows, and the shares add up to 70,000: the rest is for
+// the small writes nobody counts and for the other projects.
 // Shared by the browser and the API, so nothing heavy is imported here.
 
 /** Rows a day all imports together may write (src/lib/import-quota.ts). */
 export const IMPORT_ROWS_PER_DAY = 15_000
 /** Rows a night the cleanup may delete (src/lib/jobs/cleanup.ts). */
 export const PURGE_ROWS_PER_DAY = 5_000
+/** Rows a day all saves and changes of groups together may write. */
+export const WRITE_ROWS_PER_DAY = 40_000
+/** Rows a day the occurrences of repeating expenses may write. */
+export const RECURRING_ROWS_PER_DAY = 10_000
 
-/** Expenses one address may save, edit or delete in a UTC day. */
-export const SAVES_PER_DAY = 300
+/**
+ * Rows one address may write in a UTC day by saving, editing and deleting
+ * expenses: some 55 new expenses in a group of three, fewer in a larger one.
+ */
+export const SAVE_ROWS_PER_ADDRESS = 2_000
+/** Most people in one group. A write costs more rows with every person. */
+export const MAX_PEOPLE = 10
 /**
  * Changes one address may make to groups themselves in a UTC day: name,
  * people, PIN, deleting a tag, deleting and restoring a group.
@@ -21,6 +30,9 @@ export const GROUP_EDITS_PER_DAY = 50
 export const GROUPS_PER_HOUR = 5
 export const IMPORTS_PER_HOUR = 3
 export const UPLOADS_PER_HOUR = 20
+
+/** Calls one request may carry (a tRPC batch). */
+export const MAX_BATCH_CALLS = 2
 
 /** Most expenses one import may hold. */
 export const IMPORT_MAX_EXPENSES = 1_000
@@ -99,6 +111,58 @@ export function importExpenseRows(expense: {
     (expense.recurrenceRule && expense.recurrenceRule !== 'NONE' ? 5 : 0)
   )
 }
+
+/**
+ * About what a write costs around the expense itself: the group, the activity
+ * and the counters of these limits.
+ */
+const SAVE_BASE_ROWS = 14
+
+type ExpenseSize = Parameters<typeof importExpenseRows>[0]
+
+/** Rows of saving a new expense: its own, and the balance of everyone on it. */
+export function createExpenseRows(expense: ExpenseSize): number {
+  return (
+    SAVE_BASE_ROWS +
+    importExpenseRows(expense) +
+    2 * ((expense.paidBy?.length ?? 1) + expense.paidFor.length)
+  )
+}
+
+/** Rows of the occurrences of repeating expenses created in one write. */
+export function occurrenceRows(expenses: ExpenseSize[]): number {
+  const people = Math.max(0, ...expenses.map((e) => e.paidFor.length))
+  return expenses.reduce(
+    (sum, expense) => sum + importExpenseRows(expense),
+    SAVE_BASE_ROWS + 4 * people,
+  )
+}
+
+/**
+ * Rows of removing an expense of a group of `people`. What the expense holds
+ * is not known here, so everyone counts as sharing it.
+ */
+export function deleteExpenseRows(people: number): number {
+  return SAVE_BASE_ROWS + 10 + 4 * people
+}
+
+/** Rows of an edit: the old payers and shares go, the new ones come. */
+export function updateExpenseRows(
+  expense: ExpenseSize,
+  people: number,
+): number {
+  return (
+    createExpenseRows(expense) + 2 * (expense.paidBy?.length ?? 1) + 2 * people
+  )
+}
+
+/** Rows of creating a group, or of changing its name, people or PIN. */
+export function groupRows(people: number): number {
+  return SAVE_BASE_ROWS + 4 * people
+}
+
+/** Rows of deleting or restoring a group, deleting a tag, or a photo. */
+export const SMALL_WRITE_ROWS = 25
 
 const ACTIVITY_ROWS = 3
 /** Claiming the version of the group, and counting the chunk. */

@@ -1,4 +1,4 @@
-import { UPLOADS_PER_HOUR } from '@/lib/daily-limits'
+import { SMALL_WRITE_ROWS, UPLOADS_PER_HOUR } from '@/lib/daily-limits'
 import {
   documentsConfigured,
   documentUrl,
@@ -10,7 +10,11 @@ import {
   sniffImageType,
   storeDocument,
 } from '@/lib/documents'
-import { assertExportAccess, assertRateLimit } from '@/lib/group-access'
+import {
+  assertExportAccess,
+  assertRateLimit,
+  assertRowsLeft,
+} from '@/lib/group-access'
 import { readGroupMeta } from '@/lib/group-meta'
 import { randomId } from '@/lib/randomId'
 import { jsonResponse, type ApiEvent } from '@/server/handler'
@@ -129,9 +133,13 @@ export async function handleDocumentUpload({
 
   try {
     await assertRateLimit('upload-document', UPLOADS_PER_HOUR)
+    await assertRowsLeft(SMALL_WRITE_ROWS)
   } catch (caught) {
     if (caught instanceof TRPCError && caught.code === 'TOO_MANY_REQUESTS') {
       return error(429, caught.message)
+    }
+    if (caught instanceof TRPCError && caught.code === 'SERVICE_UNAVAILABLE') {
+      return error(503, caught.message)
     }
     throw caught
   }

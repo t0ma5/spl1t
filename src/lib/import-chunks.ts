@@ -1,3 +1,4 @@
+import { MAX_PEOPLE } from '@/lib/daily-limits'
 import {
   GROUP_INFORMATION_MAX,
   importActivitySchema,
@@ -71,7 +72,10 @@ export const importStartSchema = z.object({
   defaultSplitMode: z
     .enum(['EVENLY', 'BY_SHARES', 'BY_PERCENTAGE', 'BY_AMOUNT'])
     .nullish(),
-  participants: z.array(importParticipantSchema).min(1).max(100),
+  participants: z
+    .array(importParticipantSchema)
+    .min(1)
+    .max(MAX_PEOPLE, `At most ${MAX_PEOPLE} people per group`),
   /**
    * Rows the whole import will write, so that one that does not fit into the
    * day is refused before it starts. The chunks are counted for real.

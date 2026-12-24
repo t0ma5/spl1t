@@ -11,14 +11,19 @@ jest.mock('../lib/db/client', () =>
 )
 
 import {
+  createExpenseRows,
   DATABASE_LIMIT,
   GROUP_EDIT_LIMIT,
   GROUP_EDITS_PER_DAY,
   HOURLY_LIMIT,
   isDatabaseLimitError,
+  MAX_PEOPLE,
   nextDailyReset,
+  RECURRING_ROWS_PER_DAY,
   SAVE_LIMIT,
-  SAVES_PER_DAY,
+  SAVE_ROWS_PER_ADDRESS,
+  updateExpenseRows,
+  WRITE_ROWS_PER_DAY,
 } from '@/lib/daily-limits'
 import { classifyError } from '@/lib/offline-queue'
 import {
@@ -105,7 +110,7 @@ describe('the limits of one address', () => {
   const used = () =>
     db.sqlite
       .prepare(
-        "SELECT fail_count AS n, window_start AS day FROM pin_attempts WHERE group_id = 'rate-limit-save-expense'",
+        "SELECT fail_count AS n, window_start AS day FROM pin_attempts WHERE group_id = 'rate-limit-save-rows'",
       )
       .get() as { n: number; day: number }
 
@@ -118,15 +123,19 @@ describe('the limits of one address', () => {
         from(ip),
       )
     expect((await remove(0, '203.0.113.9')).status).toBe(200)
-    expect(used().n).toBe(1)
-    db.sqlite.exec(`UPDATE pin_attempts SET fail_count = ${SAVES_PER_DAY}`)
+    // Counted in rows: a delete in a small group is some 30.
+    expect(used().n).toBeGreaterThan(20)
+    expect(used().n).toBeLessThan(60)
+    db.sqlite.exec(
+      `UPDATE pin_attempts SET fail_count = ${SAVE_ROWS_PER_ADDRESS}`,
+    )
     const refused = await remove(1, '203.0.113.9')
     expect(refused.error).toEqual({
       code: 'TOO_MANY_REQUESTS',
       message: SAVE_LIMIT,
     })
     // A refused save writes nothing, not even a higher count.
-    expect(used().n).toBe(SAVES_PER_DAY)
+    expect(used().n).toBe(SAVE_ROWS_PER_ADDRESS)
     // Reading goes on, and so does another address.
     const read = await query(
       'groups.expenses.list',
@@ -137,7 +146,7 @@ describe('the limits of one address', () => {
     expect((await remove(1, '203.0.113.10')).status).toBe(200)
     // The next UTC day starts at zero.
     db.sqlite.exec(
-      `UPDATE pin_attempts SET window_start = window_start - 86400000, fail_count = ${SAVES_PER_DAY}`,
+      `UPDATE pin_attempts SET window_start = window_start - 86400000, fail_count = ${SAVE_ROWS_PER_ADDRESS}`,
     )
     expect((await remove(2, '203.0.113.9')).status).toBe(200)
   })
@@ -213,6 +222,168 @@ describe('the limits of one address', () => {
     })
     expect((await create('203.0.113.10')).status).toBe(200)
   })
+})
+
+describe('the rows all addresses write together', () => {
+  const today = () => new Date().toISOString().slice(0, 10)
+  const share = (key: string): number => {
+    const row = db.sqlite
+      .prepare('SELECT value FROM app_state WHERE key = ?')
+      .get(key) as { value: string }
+    return (JSON.parse(row.value) as { rows: number }).rows
+  }
+  const fill = (key: string, rows: number) =>
+    db.sqlite
+      .prepare('INSERT OR REPLACE INTO app_state (key, value) VALUES (?, ?)')
+      .run(key, JSON.stringify({ day: today(), rows }))
+  /** Every row of the tables a refused request could touch. */
+  const written = () =>
+    ['pin_attempts', 'app_state', 'groups', 'expenses', 'activities'].map(
+      (table) => db.sqlite.prepare(`SELECT * FROM ${table}`).all(),
+    )
+  const remove = (n: number) =>
+    mutate('groups.expenses.delete', {
+      groupId: 'g',
+      expenseId: `g-e00000${n}`,
+    })
+
+  it('stops saves and new groups when the share is used up', async () => {
+    seedGroups(db.sqlite, [{ id: 'g', expenses: 3 }])
+    expect((await remove(0)).status).toBe(200)
+    expect(share('write_rows')).toBeGreaterThan(20)
+    fill('write_rows', WRITE_ROWS_PER_DAY)
+    const before = written()
+    expect((await remove(1)).error).toEqual({
+      code: 'SERVICE_UNAVAILABLE',
+      message: DATABASE_LIMIT,
+    })
+    expect(written()).toEqual(before)
+    const created = await mutate('groups.create', {
+      groupFormValues: {
+        name: 'Trip',
+        information: '',
+        currency: '€',
+        currencyCode: 'EUR',
+        participants: [{ name: 'Ada' }],
+      },
+    })
+    expect(created.error?.message).toBe(DATABASE_LIMIT)
+    // Yesterday's count does not matter.
+    db.sqlite
+      .prepare("UPDATE app_state SET value = ? WHERE key = 'write_rows'")
+      .run(JSON.stringify({ day: '2026-01-01', rows: WRITE_ROWS_PER_DAY }))
+    expect((await remove(1)).status).toBe(200)
+  })
+
+  it('creates occurrences on a read only while their share lasts', async () => {
+    const since = new Date(Date.now() - 60 * 86400000)
+    seedGroups(db.sqlite, [
+      {
+        id: 'rent',
+        expenses: 1,
+        recurring: 1,
+        recurringSince: since.toISOString(),
+      },
+    ])
+    const count = () =>
+      (
+        db.sqlite.prepare('SELECT COUNT(*) AS n FROM expenses').get() as {
+          n: number
+        }
+      ).n
+    const read = () =>
+      query('groups.expenses.list', { groupId: 'rent', limit: 5 })
+    fill('recurring_rows', RECURRING_ROWS_PER_DAY)
+    const start = count()
+    expect((await read()).status).toBe(200)
+    expect(count()).toBe(start)
+    fill('recurring_rows', 0)
+    await read()
+    expect(count()).toBeGreaterThan(start)
+    expect(share('recurring_rows')).toBeGreaterThan(0)
+  })
+
+  it('writes nothing for a PIN try on a group without one', async () => {
+    seedGroups(db.sqlite, [{ id: 'g', expenses: 1 }])
+    const before = written()
+    for (const groupId of ['nope', 'g'])
+      await mutate('groups.verifyPin', { groupId, pin: '123456' })
+    expect(written()).toEqual(before)
+  })
+
+  it('writes nothing for a refused new group', async () => {
+    const create = () =>
+      mutate('groups.create', {
+        groupFormValues: {
+          name: 'Trip',
+          information: '',
+          currency: '€',
+          currencyCode: 'EUR',
+          participants: [{ name: 'Ada' }],
+        },
+      })
+    for (let i = 0; i < 5; i++) await create()
+    const before = written()
+    expect((await create()).error?.message).toBe(HOURLY_LIMIT)
+    expect(written()).toEqual(before)
+  })
+})
+
+it('takes some fifty saves from one address in a day', () => {
+  const people = Array(3).fill({})
+  const save = createExpenseRows({ paidFor: people })
+  const edit = updateExpenseRows({ paidFor: people }, 3)
+  expect(Math.floor(SAVE_ROWS_PER_ADDRESS / save)).toBeGreaterThanOrEqual(50)
+  expect(Math.floor(SAVE_ROWS_PER_ADDRESS / save)).toBeLessThan(65)
+  expect(Math.floor(SAVE_ROWS_PER_ADDRESS / edit)).toBeGreaterThanOrEqual(45)
+})
+
+it('refuses a group of more than ten people', async () => {
+  const create = (people: number) =>
+    mutate('groups.create', {
+      groupFormValues: {
+        name: 'Trip',
+        information: '',
+        currency: '€',
+        currencyCode: 'EUR',
+        participants: Array.from({ length: people }, (_, i) => ({
+          name: `Person ${i}`,
+        })),
+      },
+    })
+  expect((await create(MAX_PEOPLE + 1)).status).toBe(400)
+  expect((await create(MAX_PEOPLE)).status).toBe(200)
+})
+
+it('refuses the API on a pages.dev address', async () => {
+  const { handleApi } = await import('@/server/handler')
+  let called = false
+  const response = await handleApi(
+    {
+      request: new Request('https://abc.spl1t.pages.dev/api/trpc/x'),
+      env: {},
+      params: {},
+      waitUntil: () => undefined,
+    },
+    async () => {
+      called = true
+      return new Response()
+    },
+  )
+  expect(response.status).toBe(403)
+  expect(called).toBe(false)
+})
+
+it('refuses a request with more calls than the browser sends', async () => {
+  const { handleTrpc } = await import('@/server/trpc')
+  const names = Array(3).fill('categories.list').join(',')
+  const response = await handleTrpc({
+    request: new Request(`https://x.test/api/trpc/${names}?batch=1&input={}`),
+    env: {},
+    params: {},
+    waitUntil: () => undefined,
+  })
+  expect(response.status).toBe(400)
 })
 
 it('keeps a queued expense waiting, not failed', () => {

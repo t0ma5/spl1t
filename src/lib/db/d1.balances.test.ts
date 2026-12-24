@@ -155,6 +155,35 @@ describe('balance ledger on the D1 schema', () => {
     expect(rows.n).toBe(3)
   })
 
+  it('keeps a row for exactly the people who are on an expense', async () => {
+    const { group, a, b, c, dinner, taxi } = await seed()
+    const people = async () =>
+      (await d1Repository.listExpenseParticipantIds(group.id)).sort()
+    expect(await people()).toEqual([a, b, c].sort())
+    // Cy leaves both expenses, then the third one: no row is left behind.
+    await deleteExpense(group.id, taxi.id)
+    await updateExpense(
+      group.id,
+      dinner.id,
+      expenseForm({
+        amount: 1,
+        paidBy: [{ participant: a, amount: 1 }],
+        paidFor: [
+          { participant: a, shares: 1 },
+          { participant: b, shares: 1 },
+        ],
+      }),
+    )
+    expect(await people()).toEqual([a, b, c].sort())
+    for (const { id } of await getGroupExpenses(group.id))
+      if (id !== dinner.id) await deleteExpense(group.id, id)
+    // One cent for two: a share of 0 still keeps its owner on the expense.
+    expect(await people()).toEqual([a, b].sort())
+    expect(await getGroupBalances(group.id)).toEqual(await oracle(group.id))
+    await deleteExpense(group.id, dinner.id)
+    expect(await people()).toEqual([])
+  })
+
   it('falls back for a pre-ledger group, then fills it after the response', async () => {
     const { group } = await seed()
     const expected = await oracle(group.id)

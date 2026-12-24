@@ -308,7 +308,8 @@ export interface GroupRepository {
   ): Promise<PinAttemptState | null>
   /**
    * Record one PIN failure in a single write. Callers reject when
-   * `failCount` is above the limit.
+   * `failCount` is above the limit. While a lock runs nothing is written, so
+   * a flood of refused tries costs no rows.
    */
   reservePinAttempt(
     groupId: string,
@@ -317,20 +318,32 @@ export interface GroupRepository {
     limits: { windowMs: number; maxFailures: number; lockMs: number },
   ): Promise<PinAttemptState>
   /**
-   * Count one use of `scope` by an address on the day that starts at
-   * `dayStart`. False, and nothing written, once `max` is reached.
+   * Count a write before it is made: `amount` for the address in `scope`, and
+   * `rows` in the share of the day all addresses have together. Both or
+   * neither; a refused one writes nothing. Says which of the two was full.
    */
-  reserveDailyUse(
-    scope: string,
-    clientKey: string,
-    dayStart: number,
-    max: number,
-  ): Promise<boolean>
+  reserveWrite(use: {
+    scope: string
+    clientKey: string
+    /** Start of the UTC day (ms). */
+    dayStart: number
+    amount: number
+    max: number
+    rows: number
+  }): Promise<'ok' | 'address' | 'total'>
+  /**
+   * Count `rows` in a share of the UTC day. False, and nothing written, when
+   * they do not fit under `max`.
+   */
+  reserveRows(share: RowShare, rows: number, max: number): Promise<boolean>
   putPinAttempt(
     groupId: string,
     clientKey: string,
     state: PinAttemptState,
   ): Promise<void>
 }
+
+/** Counters of rows written in a day, as keys of `app_state`. */
+export type RowShare = 'write_rows' | 'recurring_rows'
 
 export const WRITE_RETRIES = 8

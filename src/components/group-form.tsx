@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/select'
 import { Locale } from '@/i18n/locales'
 import { defaultCurrencyList, getCurrency } from '@/lib/currency'
+import { MAX_PEOPLE } from '@/lib/daily-limits'
 import { env } from '@/lib/env'
 import type { Group } from '@/lib/kv/types'
 import {
@@ -571,6 +572,7 @@ export function GroupForm({
                 append({ name: '' })
               }}
               type="button"
+              disabled={fields.length >= MAX_PEOPLE}
             >
               {t('Participants.add')}
             </Button>

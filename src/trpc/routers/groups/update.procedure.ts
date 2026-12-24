@@ -1,9 +1,11 @@
 import { ParticipantsHaveExpensesError, updateGroup } from '@/lib/api'
+import { groupRows } from '@/lib/daily-limits'
 import {
   assertGroupEditLimit,
   assertGroupUnlocked,
   beginPinAttempt,
   clearPinFailures,
+  countPeople,
   setUnlockCookie,
 } from '@/lib/group-access'
 import { readGroupMeta } from '@/lib/group-meta'
@@ -24,7 +26,11 @@ export const updateGroupProcedure = baseProcedure
   )
   .mutation(async ({ input: { groupId, groupFormValues, participantId } }) => {
     await assertGroupUnlocked(groupId)
-    await assertGroupEditLimit()
+    await assertGroupEditLimit(
+      groupRows(
+        (await countPeople(groupId)) + groupFormValues.participants.length,
+      ),
+    )
     const changesPin = Boolean(
       groupFormValues.clearPin || groupFormValues.newPin,
     )

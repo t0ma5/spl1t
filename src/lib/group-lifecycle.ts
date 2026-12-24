@@ -6,7 +6,11 @@ export const SOFT_DELETE_GRACE_DAYS = 30
 /** Inactivity window before automatic expiry (months). */
 export const INACTIVITY_MONTHS = 24
 
-export const MAX_RECURRING_GENERATIONS_PER_RUN = 100
+/**
+ * Occurrences one read or one step of the nightly job creates at most. The
+ * rest stays due for the next one.
+ */
+export const MAX_RECURRING_GENERATIONS_PER_RUN = 10
 
 /**
  * `deleted_at` of a group whose rows are still being written by a large

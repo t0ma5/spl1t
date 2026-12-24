@@ -4,7 +4,11 @@ import {
   sumExpenseBalances,
 } from '@/lib/balance-ledger'
 import type { Balances } from '@/lib/balances'
-import { isDatabaseLimitError } from '@/lib/daily-limits'
+import {
+  isDatabaseLimitError,
+  occurrenceRows,
+  RECURRING_ROWS_PER_DAY,
+} from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import { encodeActivityCursor, encodeExpenseCursor } from '@/lib/db/list-cursor'
 import {
@@ -920,9 +924,18 @@ export async function materializeDueRecurring(
         due,
         maxNew,
       )
+      // Reads create occurrences too, so they have a share of the day's rows.
+      // What does not fit stays due.
+      const fits =
+        inserted.length === 0 ||
+        (await getRepository().reserveRows(
+          'recurring_rows',
+          occurrenceRows(inserted),
+          RECURRING_ROWS_PER_DAY,
+        ))
       return {
-        value: inserted.length,
-        skip: inserted.length === 0,
+        value: fits ? inserted.length : 0,
+        skip: !fits || inserted.length === 0,
         mutation: {
           insertExpenses: inserted,
           upsertExpenses: updated,

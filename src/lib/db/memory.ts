@@ -1,4 +1,5 @@
 import { sumExpenseBalances } from '@/lib/balance-ledger'
+import { WRITE_ROWS_PER_DAY } from '@/lib/daily-limits'
 import { applyGroupChildPatch, diffGroupChildren } from '@/lib/db/group-patch'
 import {
   activityIsAfterCursor,
@@ -134,6 +135,7 @@ export function createMemoryRepository(
 ): GroupRepository {
   const groups = new Map<string, GroupDocument>()
   const pinAttempts = new Map<string, PinAttemptState>()
+  const rowShares = new Map<string, number>()
   const tagsByGroup = new Map<string, { id: string; name: string }[]>()
 
   /**
@@ -727,16 +729,25 @@ export function createMemoryRepository(
       pinAttempts.set(key, next)
       return next
     },
-    async reserveDailyUse(scope, clientKey, dayStart, max) {
+    async reserveWrite({ scope, clientKey, dayStart, amount, max, rows }) {
       const key = `${scope}:${clientKey}`
       const last = pinAttempts.get(key)
       const used = last?.windowStart === dayStart ? last.failCount : 0
-      if (used >= max) return false
+      if (used + amount > max) return 'address'
+      if (!(await this.reserveRows('write_rows', rows, WRITE_ROWS_PER_DAY)))
+        return 'total'
       pinAttempts.set(key, {
-        failCount: used + 1,
+        failCount: used + amount,
         windowStart: dayStart,
         lockedUntil: null,
       })
+      return 'ok'
+    },
+    async reserveRows(share, rows, max) {
+      const key = `${share}:${new Date().toISOString().slice(0, 10)}`
+      const used = rowShares.get(key) ?? 0
+      if (used + rows > max) return false
+      rowShares.set(key, used + rows)
       return true
     },
     async putPinAttempt(groupId, clientKey, state) {

@@ -24,7 +24,8 @@ export const MAX_DOCUMENT_BYTES = 4 * 1024 * 1024
 export const MAX_GROUP_RECEIPT_BYTES = 100 * 1024 * 1024
 export const MAX_STORE_BYTES = 8 * 1024 * 1024 * 1024
 const WRITE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000
-const WRITE_LOCK_MS = 24 * 60 * 60 * 1000
+/** As long as the window: a shorter lock would start the count again. */
+const WRITE_LOCK_MS = WRITE_WINDOW_MS
 /** New receipts per group in 30 days. */
 export const MAX_GROUP_RECEIPT_WRITES = 200
 /** New receipts in 30 days, all groups. An upload is one write. */

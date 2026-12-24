@@ -92,24 +92,30 @@ The app is built to stay inside the free plan. The daily and monthly limits are 
 | R2 storage | 10 GB | Photo uploads stop at 8 GB |
 | R2 writes | 1 million a month | At most 20,000 photo uploads in 30 days |
 
-Rows written is the limit to watch. Deletes and index entries count too: saving one expense in a group of three costs about 26 rows, an imported expense about 12.
+Rows written is the limit to watch. Deletes and index entries count too: saving one expense in a group of three costs about 28 rows, an imported expense about 12, and every further person adds some 6 rows to a save. So a group has at most 10 people, and the guards count rows, estimated a little high, and not saves. Load tests belong on the local database: on 23 December 2026 one on the real database used up the day for every project of the account.
 
 | Daily guard | Limit |
 | --- | --- |
 | All imports together | 15,000 rows a day |
 | One import | 1,000 expenses (fewer when many people share them) and the newest 500 history entries |
 | Nightly purge of deleted groups | about 5,000 rows; the rest waits for the next night |
-| Expenses saved, edited or deleted | 300 a day per address |
+| All saves and changes of groups together | 40,000 rows a day |
+| Occurrences of repeating expenses, created by a read or by the nightly job | 10,000 rows a day, and 10 occurrences at a time; the rest stays due |
+| Expenses saved, edited or deleted | 2,000 rows a day per address: some 55 new expenses or 45 edits in a group of three, fewer in a larger one |
+| People in one group | 10 |
 | Changes to groups themselves (name, people, PIN, deleting a tag, deleting or restoring a group) | 50 a day per address |
 | Imports started | 3 an hour per address |
 | Groups created | 5 an hour per address |
 | Photo uploads | 20 an hour per address |
+| Calls in one request | 2, as many as the browser sends |
 
 **When the database is full for the day** groups still open, a new expense waits on the device and is sent when the group is opened after the reset, and any other save says when it works again. A PIN cannot be checked until then, so a group locked on this device stays locked.
 
 At its daily limit of saves an address gets the same treatment: new expenses wait on the device. People on one wifi share an address, and so do many phones on mobile data.
 
-**Not guarded:** someone who uses many addresses. A save in a large group also costs more rows than one in a group of three. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
+A request that is refused writes nothing. An IPv6 network (/64) counts as one address. The API answers only on the real domain, not on `*.pages.dev`: every old deployment keeps such an address, with the live database behind it.
+
+**Not guarded:** someone who uses many addresses can use up the 40,000 rows of all saves, and then nobody saves until the reset, but the other projects keep their rows. A flood of plain requests can still use up the 100,000 requests of the account; only a firewall rule can stop that. Past its free amounts R2 charges money instead of stopping, which is why photo uploads have caps well below them.
 
 The limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`. Cloudflare's own lists: [Workers](https://developers.cloudflare.com/workers/platform/limits/), [D1](https://developers.cloudflare.com/d1/platform/pricing/), [R2](https://developers.cloudflare.com/r2/pricing/).
 
@@ -118,15 +124,15 @@ The limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`
 - Groups, participants, expenses, payers, shares, and activity live in **SQLite** tables on D1 (see `migrations/0001_init.sql`, `0002_keyset_indexes.sql`).
 - Concurrent edits use an integer `version` column and retry on conflict (not last-write-wins KV). D1 has no interactive transaction, so every guarded write is **one `batch`** (one transaction): the `UPDATE … WHERE version = ?` that claims the version, then `INSERT INTO version_conflict (stale) SELECT NULL WHERE changes() = 0`, then the rows, then the balance refresh. When the claim matched no row, that insert breaks the NOT NULL column of the always-empty `version_conflict` table (migration `0009`), D1 rolls the whole batch back and the app reloads and retries. Only that table's error counts as a conflict; any other failed constraint is reported as an error. A guarded write is never split over several batches.
 - Rows are written with multi-row inserts (at most 100 bound parameters per statement, D1's limit) and related reads share one batch, because Workers Free allows 50 D1 queries per request and a batch counts as one. A large group is inserted hidden, in several batches, and published last; an import does the same over several requests (see "API" below).
-- Expense lists and activity history page with **keyset cursors** (`expense_date`/`created_at`/`id`, not `OFFSET`). Adding or editing one expense writes only that row (plus an activity), not the whole group. Stats are computed in the browser (see "Stats" below); the Recurring tab reads only the open occurrences and the occurrences of one series.
-- **Balance ledger** (migration `0006`): each paid-for row stores its exact `owed` amount (the same largest-remainder split as `getBalances`), and `participant_balances` keeps per-participant `paid`/`owed` sums, rebuilt in the same batch as every expense write. The balances page and the cross-group balance on `/groups` read one row per participant instead of loading the whole expense history. Groups written before `0006` have `balances_ready = 0`: their first balance read sums in memory as before, then fills the ledger after the response (skipped if the group changed meanwhile). Backups leave the derived table out; `restore-db.mjs` computes it again while restoring, so no request has to.
+- Expense lists and activity history page with **keyset cursors** (`expense_date`/`created_at`/`id`, not `OFFSET`). Adding or editing one expense writes that expense with its payers and shares, an activity and the balances that changed, not the whole group. Stats are computed in the browser (see "Stats" below); the Recurring tab reads only the open occurrences and the occurrences of one series.
+- **Balance ledger** (migration `0006`): each paid-for row stores its exact `owed` amount (the same largest-remainder split as `getBalances`), and `participant_balances` keeps per-participant `paid`/`owed` sums, summed again in the same batch as every expense write; only the sums that changed are written. The balances page and the cross-group balance on `/groups` read one row per participant instead of loading the whole expense history. Groups written before `0006` have `balances_ready = 0`: their first balance read sums in memory as before, then fills the ledger after the response (skipped if the group changed meanwhile). Backups leave the derived table out; `restore-db.mjs` computes it again while restoring, so no request has to.
 - Optional group PIN is stored as a keyed hash (`hmac1$salt$mac`: HMAC-SHA-256 with the server's `PIN_SECRET` over the group id, a random salt and the PIN), never returned to clients, and enforced on tRPC and the receipt routes via an HTTP-only cookie signed with the same secret. A new PIN has 6 to 8 digits (older 4-digit ones still unlock), so rounds of hashing cannot protect a leaked database; a key that is not in the database can. Older PBKDF2 and SHA-256 hashes still unlock, and are replaced with the keyed format after a correct PIN.
 - Groups track `lastActivityAt` on mutations and `lastSeenAt` on reads. After **24 months** without either, cleanup soft-deletes them; soft-deleted groups can be restored for **30 days**, then are hard-deleted.
 - The daily jobs (due recurring expenses, cleanup of expired groups and abandoned imports, orphan receipt photos, backup) run in the jobs Worker: see "Daily jobs" below. Overdue recurring expenses are also created when someone opens the group.
 - Generated recurring copies do not count as activity, so an abandoned group with a recurring expense still expires.
 - Expense search uses a `search_text` column lowercased in JavaScript (SQLite `LOWER()` only folds ASCII). `scripts/restore-db.mjs` fills it for rows of an older backup that lack it.
 - **Daily writes** are guarded: see "Cloudflare Free Tier" above.
-- Rate limits: PIN guesses per address and per group, group creation 5/hour, imports 3/hour and receipt uploads 20/hour per address, saved expenses 300/day and group changes 50/day per address, receipt uploads also 200 per group and 20,000 in total in 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`); `x-forwarded-for` is ignored, because the client writes it.
+- Rate limits: PIN guesses per address and per group, group creation 5/hour, imports 3/hour and receipt uploads 20/hour per address, saved expenses 2,000 rows/day (some 50 saves) and group changes 50/day per address, receipt uploads also 200 per group and 20,000 in total in 30 days. When a photo cap is reached, uploads stop for 30 days. The address is the one Cloudflare saw (`cf-connecting-ip`), an IPv6 one cut to its /64 network; `x-forwarded-for` is ignored, because the client writes it.
 - Participants can hold **payment methods** (`participants.payment_methods`, JSON, migration `0005`). The registry in `src/lib/payment-methods/` validates them (IBAN checksum, phone and username formats) and builds the QR codes and links. JSON export is `exportVersion: 6` (5 added expense tag names, 6 the repeat interval and end date); versions 3 to 5 still import.
 - Migration `0008` adds `expenses.recurrence_interval` and `expenses.recurrence_end_date`. **Run it before deploying code that uses it**, like `0007`.
 - Migration `0007` adds `expenses.recurring_series_id` (backfilled by following each copy's `next_expense_created_at` and title back to the first occurrence) and the `tags` / `expense_tags` tables. **Run it before deploying code that uses it**: expense writes name the new column.
@@ -391,7 +397,7 @@ npm install
 
 Once, before the first deploy (the steps are in [PORT.md](PORT.md)): create the two R2 buckets `spl1t-receipts` and `spl1t-backups`, and set `PIN_SECRET` on the Pages project. The buckets stay private: no public access, no custom domain, no `r2.dev` address.
 
-It replaces the live app. To try a build on Cloudflare, deploy a preview: the Pages command with another `--branch`.
+It replaces the live app. A preview deployment (the Pages command with another `--branch`) shows the pages only: its API answers 403, because it would use the live database. Test the API with `npm run preview`.
 
 Never rename or edit a migration file that was applied: D1 records them by file name.
 

@@ -2,6 +2,7 @@ import {
   expenseOwedAmounts,
   type ParticipantBalanceRow,
 } from '@/lib/balance-ledger'
+import { WRITE_ROWS_PER_DAY } from '@/lib/daily-limits'
 import { getD1, type SqlDatabase, type SqlStatement } from '@/lib/db/client'
 import { diffGroupChildren } from '@/lib/db/group-patch'
 import type {
@@ -601,26 +602,52 @@ function childDeletes(db: SqlDatabase, groupId: string): SqlStatement[] {
  */
 function balanceRefresh(db: SqlDatabase, groupId: string): SqlStatement[] {
   return [
-    db
-      .prepare('DELETE FROM participant_balances WHERE group_id = ?')
-      .bind(groupId),
+    // Only a balance that changed is written: every row counts against the
+    // daily allowance. Someone who is on no expense any more gets 0 and 0 from
+    // the last SELECT, and their row goes in the next statement.
     db
       .prepare(
         `INSERT INTO participant_balances (group_id, participant_id, paid, owed)
-         SELECT ?, participant_id, SUM(paid), SUM(owed) FROM (
+         SELECT ?1, participant_id, SUM(paid), SUM(owed) FROM (
            SELECT pb.participant_id, pb.amount AS paid, 0 AS owed
            FROM expense_paid_by pb
            INNER JOIN expenses e ON e.id = pb.expense_id
-           WHERE e.group_id = ?
+           WHERE e.group_id = ?1
            UNION ALL
            SELECT pf.participant_id, 0 AS paid, IFNULL(pf.owed, 0) AS owed
            FROM expense_paid_for pf
            INNER JOIN expenses e ON e.id = pf.expense_id
-           WHERE e.group_id = ?
+           WHERE e.group_id = ?1
+           UNION ALL
+           SELECT participant_id, 0 AS paid, 0 AS owed
+           FROM participant_balances WHERE group_id = ?1
          )
-         GROUP BY participant_id`,
+         WHERE true
+         GROUP BY participant_id
+         ON CONFLICT(group_id, participant_id) DO UPDATE SET
+           paid = excluded.paid, owed = excluded.owed
+         WHERE participant_balances.paid <> excluded.paid
+            OR participant_balances.owed <> excluded.owed`,
       )
-      .bind(groupId, groupId, groupId),
+      .bind(groupId),
+    // 0 and 0 can also belong to someone on an expense (a share that rounds to
+    // nothing), so the expenses are asked, for such rows only.
+    db
+      .prepare(
+        `DELETE FROM participant_balances
+         WHERE group_id = ?1 AND paid = 0 AND owed = 0
+           AND NOT EXISTS (
+             SELECT 1 FROM expenses e WHERE e.group_id = ?1 AND (
+               EXISTS (SELECT 1 FROM expense_paid_by pb
+                 WHERE pb.expense_id = e.id
+                   AND pb.participant_id = participant_balances.participant_id)
+               OR EXISTS (SELECT 1 FROM expense_paid_for pf
+                 WHERE pf.expense_id = e.id
+                   AND pf.participant_id = participant_balances.participant_id)
+             )
+           )`,
+      )
+      .bind(groupId),
     db
       .prepare(
         `UPDATE groups SET balances_ready = NOT EXISTS (
@@ -1278,6 +1305,10 @@ function exportActivitiesSelect(
 const NOT_RUNNING_IMPORT_SQL = `NOT (deleted_at = ?1
   AND IFNULL(last_activity_at, created_at) >= ?2)`
 
+/** Rows a share of `app_state` counted on day ?1; a new day starts at zero. */
+const DAY_ROWS_SQL = `CASE WHEN json_extract(value, '$.day') = ?1
+                   THEN json_extract(value, '$.rows') ELSE 0 END`
+
 export const d1Repository: GroupRepository = {
   async get(id) {
     return loadGroup(await getD1(), id)
@@ -1400,6 +1431,10 @@ export const d1Repository: GroupRepository = {
   },
 
   async listExpenseParticipantIds(groupId) {
+    // The ledger has a row for everyone on an expense, and only for them.
+    const balances = await this.getBalances(groupId)
+    if (balances) return balances.map((row) => row.participantId)
+    // Not filled yet: go through the payers and shares of every expense.
     const db = await getD1()
     const results = await activeGroupRows<{ participant_id: string }>(
       db,
@@ -2146,6 +2181,8 @@ export const d1Repository: GroupRepository = {
              ) >= ? THEN excluded.window_start + ?
              ELSE NULL
            END
+         WHERE pin_attempts.locked_until IS NULL
+            OR pin_attempts.locked_until <= excluded.window_start
          RETURNING fail_count, window_start, locked_until`,
       )
       .bind(
@@ -2164,7 +2201,13 @@ export const d1Repository: GroupRepository = {
         locked_until: number | null
       }>()
     if (!row) {
-      throw new Error('PIN attempt was not recorded')
+      // Locked: nothing was written, and the count is over the limit.
+      const locked = await this.getPinAttempt(groupId, clientKey)
+      return {
+        failCount: Math.max(locked?.failCount ?? 0, limits.maxFailures) + 1,
+        windowStart: locked?.windowStart ?? now,
+        lockedUntil: locked?.lockedUntil ?? null,
+      }
     }
     return {
       failCount: Number(row.fail_count),
@@ -2173,24 +2216,75 @@ export const d1Repository: GroupRepository = {
     }
   },
 
-  async reserveDailyUse(scope, clientKey, dayStart, max) {
+  async reserveWrite({ scope, clientKey, dayStart, amount, max, rows }) {
     const db = await getD1()
-    // A refused use writes nothing, so a flood of them costs no rows.
+    const day = new Date(dayStart).toISOString().slice(0, 10)
+    const total = db
+      .prepare(
+        `SELECT ${DAY_ROWS_SQL} AS used FROM app_state WHERE key = 'write_rows'`,
+      )
+      .bind(day)
+    // One transaction. The first statement counts for the address if both
+    // limits allow it; the second only when the first wrote. A refused use
+    // writes nothing, so a flood of them costs no rows.
+    const [before, address] = await db.batch([
+      total,
+      db
+        .prepare(
+          `INSERT INTO pin_attempts (group_id, client_key, fail_count, window_start, locked_until)
+           SELECT ?1, ?2, ?3, ?4, NULL
+           WHERE ?3 <= ?5 AND ?6 + IFNULL((
+             SELECT CASE WHEN json_extract(value, '$.day') = ?7
+                         THEN json_extract(value, '$.rows') ELSE 0 END
+             FROM app_state WHERE key = 'write_rows'), 0) <= ?8
+           ON CONFLICT(group_id, client_key) DO UPDATE SET
+             fail_count = CASE
+               WHEN pin_attempts.window_start = excluded.window_start
+                 THEN pin_attempts.fail_count + excluded.fail_count
+               ELSE excluded.fail_count
+             END,
+             window_start = excluded.window_start
+           WHERE pin_attempts.window_start <> excluded.window_start
+              OR pin_attempts.fail_count + excluded.fail_count <= ?5`,
+        )
+        .bind(
+          scope,
+          clientKey,
+          amount,
+          dayStart,
+          max,
+          rows,
+          day,
+          WRITE_ROWS_PER_DAY,
+        ),
+      db
+        .prepare(
+          `INSERT INTO app_state (key, value)
+           SELECT 'write_rows', json_object('day', ?1, 'rows', ?2)
+           WHERE changes() > 0
+           ON CONFLICT(key) DO UPDATE
+             SET value = json_object('day', ?1, 'rows', ${DAY_ROWS_SQL} + ?2)`,
+        )
+        .bind(day, rows),
+    ])
+    if (address.meta.changes > 0) return 'ok'
+    const used = (before.results as { used: number }[])[0]?.used ?? 0
+    return Number(used) + rows > WRITE_ROWS_PER_DAY ? 'total' : 'address'
+  },
+
+  async reserveRows(share, rows, max) {
+    if (rows > max) return false
+    const db = await getD1()
+    // One statement, so writes at the same time cannot pass the limit together.
     const { meta } = await db
       .prepare(
-        `INSERT INTO pin_attempts (group_id, client_key, fail_count, window_start, locked_until)
-         VALUES (?1, ?2, 1, ?3, NULL)
-         ON CONFLICT(group_id, client_key) DO UPDATE SET
-           fail_count = CASE
-             WHEN pin_attempts.window_start = excluded.window_start
-               THEN pin_attempts.fail_count + 1
-             ELSE 1
-           END,
-           window_start = excluded.window_start
-         WHERE pin_attempts.window_start <> excluded.window_start
-            OR pin_attempts.fail_count < ?4`,
+        `INSERT INTO app_state (key, value)
+         VALUES (?4, json_object('day', ?1, 'rows', ?2))
+         ON CONFLICT(key) DO UPDATE
+           SET value = json_object('day', ?1, 'rows', ${DAY_ROWS_SQL} + ?2)
+           WHERE ${DAY_ROWS_SQL} + ?2 <= ?3`,
       )
-      .bind(scope, clientKey, dayStart, max)
+      .bind(new Date().toISOString().slice(0, 10), rows, max, share)
       .run()
     return meta.changes > 0
   },

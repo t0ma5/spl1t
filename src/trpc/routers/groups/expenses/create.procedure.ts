@@ -1,4 +1,5 @@
 import { createExpense } from '@/lib/api'
+import { createExpenseRows } from '@/lib/daily-limits'
 import { assertGroupUnlocked, assertSaveLimit } from '@/lib/group-access'
 import { expenseFormSchema } from '@/lib/schemas'
 import { baseProcedure } from '@/trpc/init'
@@ -24,7 +25,7 @@ export const createGroupExpenseProcedure = baseProcedure
       input: { groupId, expenseFormValues, participantId, expenseId },
     }) => {
       await assertGroupUnlocked(groupId)
-      await assertSaveLimit()
+      await assertSaveLimit(createExpenseRows(expenseFormValues))
       const expense = await createExpense(
         expenseFormValues,
         groupId,

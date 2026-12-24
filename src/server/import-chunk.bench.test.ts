@@ -68,7 +68,7 @@ describe('cost of an import chunk', () => {
         {
           name: 'Bench',
           currency: '€',
-          participants: Array.from({ length: 30 }, (_, i) => ({
+          participants: Array.from({ length: 10 }, (_, i) => ({
             id: `p${i}`,
             name: `Person ${i}`,
           })),

@@ -1,9 +1,11 @@
 import {
+  DATABASE_LIMIT,
   GROUP_EDIT_LIMIT,
   GROUP_EDITS_PER_DAY,
   HOURLY_LIMIT,
   SAVE_LIMIT,
-  SAVES_PER_DAY,
+  SAVE_ROWS_PER_ADDRESS,
+  WRITE_ROWS_PER_DAY,
 } from '@/lib/daily-limits'
 import { getRepository } from '@/lib/db'
 import {
@@ -85,29 +87,39 @@ const PIN_GROUP_MAX_ATTEMPTS = 200
 const PIN_GROUP_LOCK_MS = 24 * 60 * 60 * 1000
 
 export async function beginPinAttempt(groupId: string) {
+  // Without a PIN there is nothing to guess, and nothing to write.
+  if (!(await readGroupMeta(groupId))?.pinHash) return
   const { clientKey } = requireRequest()
   const now = Date.now()
-  const [state, groupState] = await Promise.all([
-    getRepository().reservePinAttempt(groupId, clientKey, now, {
-      windowMs: PIN_WINDOW_MS,
-      maxFailures: PIN_MAX_FAILURES,
-      lockMs: PIN_LOCK_MS,
-    }),
-    getRepository().reservePinAttempt(groupId, PIN_GROUP_KEY, now, {
-      windowMs: PIN_GROUP_WINDOW_MS,
-      maxFailures: PIN_GROUP_MAX_ATTEMPTS,
-      lockMs: PIN_GROUP_LOCK_MS,
-    }),
-  ])
-  if (
-    state.failCount > PIN_MAX_FAILURES ||
-    groupState.failCount > PIN_GROUP_MAX_ATTEMPTS
-  ) {
+  const refuse = () => {
     throw new TRPCError({
       code: 'TOO_MANY_REQUESTS',
       message: 'Too many PIN attempts. Try again later.',
     })
   }
+  // The address first: one that is locked no longer counts for the group.
+  const state = await getRepository().reservePinAttempt(
+    groupId,
+    clientKey,
+    now,
+    {
+      windowMs: PIN_WINDOW_MS,
+      maxFailures: PIN_MAX_FAILURES,
+      lockMs: PIN_LOCK_MS,
+    },
+  )
+  if (state.failCount > PIN_MAX_FAILURES) refuse()
+  const groupState = await getRepository().reservePinAttempt(
+    groupId,
+    PIN_GROUP_KEY,
+    now,
+    {
+      windowMs: PIN_GROUP_WINDOW_MS,
+      maxFailures: PIN_GROUP_MAX_ATTEMPTS,
+      lockMs: PIN_GROUP_LOCK_MS,
+    },
+  )
+  if (groupState.failCount > PIN_GROUP_MAX_ATTEMPTS) refuse()
 }
 
 const HOUR_MS = 60 * 60 * 1000
@@ -138,34 +150,63 @@ export async function assertRateLimit(
 }
 
 /**
- * Per-address limits for a UTC day, so that no single script can use up the
- * rows D1 lets the account write. Call them after the group's PIN was checked.
+ * Limits for a UTC day: one per address, and one for the rows all addresses
+ * write together. Call them after the group's PIN was checked.
  */
-async function assertDailyLimit(scope: string, max: number, message: string) {
+async function assertDailyLimit(
+  scope: string,
+  use: { amount: number; max: number; rows: number },
+  message: string,
+) {
   const { clientKey } = requireRequest()
-  const dayStart = Math.floor(Date.now() / DAY_MS) * DAY_MS
-  const allowed = await getRepository().reserveDailyUse(
+  const result = await getRepository().reserveWrite({
     scope,
     clientKey,
-    dayStart,
-    max,
-  )
-  if (!allowed) {
+    dayStart: Math.floor(Date.now() / DAY_MS) * DAY_MS,
+    ...use,
+  })
+  if (result === 'address') {
     throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message })
   }
+  if (result === 'total') refuseForToday()
 }
 
-/** For saving, editing and deleting expenses. */
-export const assertSaveLimit = () =>
-  assertDailyLimit('rate-limit-save-expense', SAVES_PER_DAY, SAVE_LIMIT)
+/** The same answer as when D1 itself takes no more writes. */
+function refuseForToday(): never {
+  console.error('daily share of rows used up')
+  throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: DATABASE_LIMIT })
+}
+
+/** For saving, editing and deleting expenses. `rows`: see daily-limits.ts. */
+export const assertSaveLimit = (rows: number) =>
+  assertDailyLimit(
+    'rate-limit-save-rows',
+    { amount: rows, max: SAVE_ROWS_PER_ADDRESS, rows },
+    SAVE_LIMIT,
+  )
 
 /** For changes to the group itself, its tags included. */
-export const assertGroupEditLimit = () =>
+export const assertGroupEditLimit = (rows: number) =>
   assertDailyLimit(
     'rate-limit-edit-group',
-    GROUP_EDITS_PER_DAY,
+    { amount: 1, max: GROUP_EDITS_PER_DAY, rows },
     GROUP_EDIT_LIMIT,
   )
+
+/** For writes that only have an hourly limit per address. */
+export async function assertRowsLeft(rows: number) {
+  const left = await getRepository().reserveRows(
+    'write_rows',
+    rows,
+    WRITE_ROWS_PER_DAY,
+  )
+  if (!left) refuseForToday()
+}
+
+/** People in the group, from the meta its PIN check already loaded. */
+export async function countPeople(groupId: string): Promise<number> {
+  return (await readGroupMeta(groupId))?.participants.length ?? 0
+}
 
 export async function clearPinFailures(groupId: string) {
   const { clientKey } = requireRequest()

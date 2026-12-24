@@ -25,8 +25,11 @@ export const verifyGroupPinProcedure = baseProcedure
     if (!ok) {
       throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Incorrect PIN' })
     }
-    await clearPinFailures(groupId)
-    // The hash as stored now: an old-format one was just replaced.
-    if (pinHash) await setUnlockCookie(groupId, pinHash)
+    // A group without a PIN has no count to clear and needs no cookie.
+    if (pinHash) {
+      await clearPinFailures(groupId)
+      // The hash as stored now: an old-format one was just replaced.
+      await setUnlockCookie(groupId, pinHash)
+    }
     return { ok: true as const }
   })

@@ -81,6 +81,12 @@ export async function handleApi(
   handler: (event: ApiEvent) => Promise<Response>,
 ): Promise<Response> {
   const setCookies: string[] = []
+  // Every deployment keeps an address of its own under pages.dev, with the
+  // live database, past the firewall rule, for ever. Only the real domain may
+  // use the API.
+  if (new URL(event.request.url).hostname.endsWith('.pages.dev')) {
+    return finish(jsonResponse({ error: 'Not available here' }, 403))
+  }
   try {
     if (!event.env.DB) {
       throw new ConfigError(

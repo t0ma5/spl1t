@@ -1,3 +1,4 @@
+import { addressForLimits } from '@/lib/client-address'
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 /** Settings read from the Function's `env`, never from the build. */
@@ -119,8 +120,9 @@ export const SHARED_CLIENT_ADDRESS = 'unknown'
  * the client and would let it pick a new rate-limit bucket for every request.
  */
 export async function clientKeyFromHeaders(headers: Headers): Promise<string> {
-  const address =
-    headers.get('cf-connecting-ip')?.trim() || SHARED_CLIENT_ADDRESS
+  const address = addressForLimits(
+    headers.get('cf-connecting-ip')?.trim() || SHARED_CLIENT_ADDRESS,
+  )
   const digest = await crypto.subtle.digest(
     'SHA-256',
     new TextEncoder().encode(address),

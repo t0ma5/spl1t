@@ -1,3 +1,4 @@
+import { MAX_BATCH_CALLS } from '@/lib/daily-limits'
 import { API_MAX_BODY_BYTES } from '@/lib/import-chunks'
 import { jsonResponse, type ApiEvent } from '@/server/handler'
 import { appRouter } from '@/trpc/routers/_app'
@@ -53,6 +54,9 @@ export async function handleTrpc({ request }: ApiEvent): Promise<Response> {
     endpoint: '/api/trpc',
     req,
     router: appRouter,
+    // What the browser sends at most (src/trpc/client.tsx). Without a limit
+    // one request could carry any number of calls.
+    maxBatchSize: MAX_BATCH_CALLS,
     // What belongs to the request travels in src/server/request-context.ts.
     createContext: () => ({}),
     onError({ error, path }) {
