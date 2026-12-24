@@ -157,7 +157,7 @@ The limits are constants in `src/lib/daily-limits.ts` and `src/lib/documents.ts`
 - **View.** `GET /api/groups/{id}/documents/{docId}` checks group access again and streams the object back with `nosniff`, a locked-down Content-Security-Policy (`default-src 'none'; sandbox`), `Cross-Origin-Resource-Policy: same-origin`, private caching and a neutral file name. A document id is 21 random characters and is only ever looked up under its own group, so a link to another group's photo answers 404.
 - **Delete.** Removing a photo, replacing it, deleting the expense or purging the group deletes the object. Photos that were uploaded but never saved with an expense are removed by the nightly jobs after 7 days.
 - **Without the bucket** (no `RECEIPTS` binding) uploads and photos answer 404, expenses still save without photos, and the rows of photos stored elsewhere are kept untouched; `/api/health` says whether receipts are on.
-- **Limits:** see "Data model notes". A JSON import copies the photos of groups the importing browser can open; others are left out.
+- **Limits:** see "Data model notes". A JSON import copies the photos of groups the importing browser can open; others, and those of deleted groups, are left out.
 
 ## Daily jobs
 
@@ -347,7 +347,7 @@ Shared behavior:
 - Restores participants, expenses (including **multiple payers** when present), split modes, amounts, dates, **notes**, group **information**, and **activity history** (when present in the file).
 - Categories: match by `id` when present; otherwise by `name` / `grouping` against the seeded list (many exports omit `id`).
 - Newer exports include `exportVersion: 3`, expense `id`s (needed to re-link history), and expense **document links** (`url` / dimensions — not file bytes).
-- Binaries are not embedded. A link to a photo of this app is copied into the new group when the importing browser can open the group it came from (PIN included) and the receipt caps allow, at most 6 photos per request. Every other link (another site, a group the browser cannot open, no room left) is dropped: the expense is imported without that photo. Recurring-expense links are still not restored.
+- Binaries are not embedded. A link to a photo of this app is copied into the new group when the importing browser can open the group it came from (PIN included) and the receipt caps allow, at most 6 photos per request. Every other link (another site, a group the browser cannot open, a deleted group, no room left) is dropped: the expense is imported without that photo. Recurring-expense links are still not restored.
 - An expense gets a new id on import, and the cent left over by an uneven split is handed out by that id: after an import one cent of such an expense can sit with another participant. Totals per expense never change.
 
 ### Tricount CSV

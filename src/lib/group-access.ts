@@ -217,10 +217,13 @@ export async function clearPinFailures(groupId: string) {
   })
 }
 
-/** For plain (non-tRPC) routes: may this request read the group's data? */
+/**
+ * May this request read the group's photos? For the photo routes and for an
+ * import that copies them. Nobody may once the group is deleted.
+ */
 export async function assertExportAccess(groupId: string) {
   const group = await readGroupMeta(groupId)
-  if (!group) return false
+  if (!group || group.deletedAt) return false
   if (!group.pinHash) return true
   return isGroupUnlocked(groupId, group.pinHash)
 }

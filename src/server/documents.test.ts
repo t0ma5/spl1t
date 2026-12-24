@@ -562,4 +562,24 @@ describe('importing a group that has receipt photos', () => {
     expect(copy.expenses[0].documents).toEqual([])
     expect(memory.objects.size).toBe(1)
   })
+
+  it('does not copy out of a deleted group', async () => {
+    const { group } = await groupWithPhoto()
+    const file = groupImportSchema.parse(
+      JSON.parse((await exportJson(group.groupId)).body),
+    )
+    const deleted = await mutate(
+      'groups.softDelete',
+      { groupId: group.groupId },
+      { env: env() },
+    )
+    expect(deleted.error).toBeUndefined()
+    const { groupId } = await runGroupImport(file, importApi({ env: env() }))
+    const copy = (await exportJson(groupId)).group() as unknown as {
+      expenses: { documents: unknown[] }[]
+    }
+    expect(copy.expenses).toHaveLength(1)
+    expect(copy.expenses[0].documents).toEqual([])
+    expect(memory.objects.size).toBe(1)
+  })
 })
