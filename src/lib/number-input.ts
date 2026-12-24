@@ -81,12 +81,16 @@ function normalizeSingleNumber(
   const fractionDigits = numericValue.length - separatorIndex - 1
   // A single separator followed by exactly three digits reads as a thousands
   // separator for money ("1,659"), unless the currency itself has three
-  // decimals (KWD, BHD, OMR, TND), where "1.250" means one and a quarter.
+  // decimals (KWD, BHD, OMR, TND), where "1.250" means one and a quarter. A
+  // group starts with one to three digits and not with a zero, so "0.125" and
+  // "1234.567" are decimals.
   if (
     options.decimalDigits !== undefined &&
     options.decimalDigits !== 3 &&
     fractionDigits === 3 &&
-    separatorIndex > 0
+    separatorIndex > 0 &&
+    separatorIndex <= 3 &&
+    !numericValue.startsWith('0')
   ) {
     return `${isNegative ? '-' : ''}${numericValue.replace(/[.,]/g, '')}`
   }

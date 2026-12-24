@@ -59,7 +59,11 @@ import {
   RECURRENCE_INTERVAL_MAX,
   SplittingOptions,
 } from '@/lib/schemas'
-import { distributeAmount, distributeWeighted } from '@/lib/shares'
+import {
+  distributeAmount,
+  distributeWeighted,
+  fillShareAmounts,
+} from '@/lib/shares'
 import { EXPENSE_TAGS_MAX } from '@/lib/tags'
 import { calculateShare } from '@/lib/totals'
 import {
@@ -533,9 +537,20 @@ export function ExpenseForm({
   const totalAmountMajor = calcTotalAmountMajor(watchedPaidBy as any)
   const totalAmountMinor = amountAsMinorUnits(totalAmountMajor, groupCurrency)
   const [isIncome, setIsIncome] = useState(totalAmountMajor < 0)
+  // The amounts an existing expense was saved with: see fillShareAmounts.
+  const savedShareAmounts = useMemo(() => {
+    const source = expense ?? duplicateFrom
+    if (source?.splitMode !== 'BY_AMOUNT') return undefined
+    return new Map(
+      source.paidFor.map(({ participantId, shares }) => [
+        participantId,
+        Number(shares),
+      ]),
+    )
+  }, [expense, duplicateFrom])
   // How the user last touched each participant's share. An 'edited' amount is
-  // kept as typed; every other participant takes an equal part of what is
-  // left. A 'cleared' participant (the input was emptied) is one of those, but
+  // kept as typed; every other participant takes a part of what is left: equal
+  // parts, or in the proportions the expense was saved with. A 'cleared' participant (the input was emptied) is one of those, but
   // the input shows its part as a placeholder rather than a value, so the user
   // can type over it without deleting it first.
   const [shareEdits, setShareEdits] = useState<
@@ -584,9 +599,11 @@ export function ExpenseForm({
    */
   const convertFromGroupCurrency = !!form.watch('isReimbursement')
 
+  // Another payer leaves the typed amounts alone; another total does not fit
+  // them any more.
   useEffect(() => {
     setShareEdits(new Map())
-  }, [watchedSplitMode, paidByKey])
+  }, [watchedSplitMode, totalAmountMinor])
 
   useEffect(() => {
     const sum = calcTotalAmountMajor(form.getValues('paidBy') as any)
@@ -634,18 +651,20 @@ export function ExpenseForm({
         // total exactly. Dividing and rounding each one independently makes
         // 95 across three participants come out as 31.67 three times, which
         // the "amounts must add up" validation then rejects.
-        const amountsPerRemaining = distributeAmount(
+        const selected = newPaidFor.map(({ participant }) => participant)
+        const amounts = fillShareAmounts(
           amountAsMinorUnits(remainingAmount, groupCurrency),
-          remainingParticipants,
+          selected.filter((id) => !editedParticipants.includes(id)),
+          selected,
+          savedShareAmounts,
         )
 
-        let remainingIndex = 0
         newPaidFor = newPaidFor.map((participant) => {
           if (!editedParticipants.includes(participant.participant)) {
             return {
               ...participant,
               shares: formatAmountAsDecimal(
-                amountsPerRemaining[remainingIndex++],
+                amounts.get(participant.participant) ?? 0,
                 groupCurrency,
               ) as any,
             }
@@ -985,37 +1004,25 @@ export function ExpenseForm({
                           : 'originalAmountField.label',
                       )}
                     </FormLabel>
-                    <div className="flex items-baseline gap-2">
-                      <span>{originalCurrency.symbol}</span>
-                      <FormControl>
-                        <Input
-                          className={cn(
-                            'text-base max-w-[120px]',
-                            convertFromGroupCurrency &&
-                              'bg-muted text-muted-foreground',
-                          )}
-                          type="text"
-                          inputMode={
-                            originalCurrency.decimal_digits > 0
-                              ? 'decimal'
-                              : 'numeric'
-                          }
-                          placeholder={zeroPlaceholder(
-                            originalCurrency.decimal_digits,
-                          )}
-                          readOnly={convertFromGroupCurrency}
-                          onChange={(event) => {
-                            const v = normalizeNumberInput(event.target.value)
-                            onChange(v)
-                          }}
-                          {...field}
-                          onFocus={(e) => {
-                            const target = e.currentTarget
-                            setTimeout(() => target.select(), 1)
-                          }}
-                        />
-                      </FormControl>
-                    </div>
+                    <FormControl>
+                      <AmountInput
+                        className={cn(
+                          'max-w-[120px]',
+                          convertFromGroupCurrency &&
+                            'bg-muted text-muted-foreground',
+                        )}
+                        prefix={originalCurrency.symbol}
+                        decimalDigits={originalCurrency.decimal_digits}
+                        allowExpression={false}
+                        placeholder={zeroPlaceholder(
+                          originalCurrency.decimal_digits,
+                        )}
+                        readOnly={convertFromGroupCurrency}
+                        onChange={onChange}
+                        {...field}
+                        value={field.value ?? ''}
+                      />
+                    </FormControl>
                     {convertFromGroupCurrency && (
                       <FormDescription>
                         {t('originalAmountField.repaymentDescription')}
@@ -1178,14 +1185,18 @@ export function ExpenseForm({
                                   <AmountInput
                                     className="text-base max-w-[120px]"
                                     prefix={group.currency}
-                                    step={10 ** -groupCurrency.decimal_digits}
+                                    decimalDigits={groupCurrency.decimal_digits}
                                     value={aField.value ?? ''}
                                     onChange={(amount) => {
                                       aField.onChange(amount)
                                     }}
-                                    onBlur={(event) => {
+                                    onBlur={() => {
                                       aField.onBlur()
-                                      const raw = event.target.value.trim()
+                                      // Not the text in the input, which may
+                                      // still have its separators.
+                                      const raw = String(
+                                        aField.value ?? '',
+                                      ).trim()
                                       // A plain number stays as typed.
                                       if (/^-?\d*(\.\d*)?$/.test(raw)) return
                                       const evaluated =

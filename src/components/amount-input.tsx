@@ -4,9 +4,13 @@ import { Input, InputProps } from '@/components/ui/input'
 import { normalizeNumberInput } from '@/lib/number-input'
 import { cn } from '@/lib/utils'
 
-type Props = Omit<InputProps, 'onChange'> & {
-  step?: number
+type Props = Omit<InputProps, 'onChange' | 'step'> & {
+  /** Decimals of the currency: tells `1,250` (a thousand) from `1,25`. */
+  decimalDigits: number
+  /** Gets the number in plain form: `1250.5` for a typed `1,250.50`. */
   onChange: (amount: string) => void
+  /** Take formulas like `10+5`. The caller evaluates them. */
+  allowExpression?: boolean
   prefix?: string
   postfix?: string
   affixClassName?: string
@@ -17,14 +21,21 @@ const AmountInput = React.forwardRef<HTMLInputElement, Props>(
     {
       className,
       affixClassName,
-      step = 0.01,
+      decimalDigits,
+      allowExpression = true,
       prefix,
       postfix,
+      value,
       onChange,
+      onBlur,
       ...props
     },
     ref,
   ) => {
+    // The text as typed, while the user is typing. Whether a separator groups
+    // digits or starts the decimals shows only in the whole text, so it must
+    // not be replaced after every key.
+    const [draft, setDraft] = React.useState<string | null>(null)
     return (
       <div className="flex items-baseline gap-2">
         {prefix !== undefined && (
@@ -33,18 +44,10 @@ const AmountInput = React.forwardRef<HTMLInputElement, Props>(
         <Input
           className={cn('text-base', className)}
           type="text"
-          inputMode={step >= 1 ? 'numeric' : 'decimal'}
-          step={step}
-          placeholder={step >= 1 ? '0' : String(step).replace(/\d/g, '0')}
-          onChange={(event) =>
-            // Keep + - * / ( ) so formulas like `10+5` survive typing. The
-            // caller evaluates them on blur and on submit.
-            onChange(
-              normalizeNumberInput(event.target.value, {
-                allowExpression: true,
-              }),
-            )
-          }
+          inputMode={decimalDigits > 0 ? 'decimal' : 'numeric'}
+          placeholder={(10 ** -decimalDigits)
+            .toFixed(decimalDigits)
+            .replace('1', '0')}
           onFocus={(e) => {
             // small delay to work around Safari clearing selection on mouse up
             const target = e.currentTarget
@@ -52,6 +55,18 @@ const AmountInput = React.forwardRef<HTMLInputElement, Props>(
           }}
           ref={ref}
           {...props}
+          value={draft ?? value}
+          onChange={(event) => {
+            const text = event.target.value.replace(/[^0-9.,+*/() -]/g, '')
+            setDraft(text)
+            onChange(
+              normalizeNumberInput(text, { decimalDigits, allowExpression }),
+            )
+          }}
+          onBlur={(event) => {
+            setDraft(null)
+            onBlur?.(event)
+          }}
         />
         {postfix !== undefined && (
           <span className={cn(affixClassName)}>{postfix}</span>

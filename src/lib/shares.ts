@@ -153,6 +153,32 @@ export function distributeAmount(amount: number, count: number): number[] {
   )
 }
 
+/**
+ * The amounts of everyone whose share was not typed, for a split by amount:
+ * `remaining` divided over `people`. An expense that was saved with amounts
+ * passes them as `saved`. As long as the same people share it, those amounts
+ * set the proportions: 70 and 30 stay 70 and 30 when only the payer changes,
+ * and become 84 and 36 when the total goes from 100 to 120. With other people
+ * the parts are equal.
+ */
+export function fillShareAmounts(
+  remaining: number,
+  people: string[],
+  selected: string[],
+  saved?: ReadonlyMap<string, number>,
+): Map<string, number> {
+  const same =
+    saved !== undefined &&
+    saved.size === selected.length &&
+    selected.every((id) => saved.has(id))
+  const weights = same ? people.map((id) => saved.get(id) ?? 0) : []
+  const parts =
+    same && weights.some((weight) => weight > 0)
+      ? distributeWeighted(remaining, weights)
+      : distributeAmount(remaining, people.length)
+  return new Map(people.map((id, index) => [id, parts[index]]))
+}
+
 /** Split `total` by `weights` so the parts add up to exactly `total`. */
 export function distributeWeighted(total: number, weights: number[]): number[] {
   const totalShares = weights.reduce((sum, weight) => sum + weight, 0)

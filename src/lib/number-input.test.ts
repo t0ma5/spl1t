@@ -11,6 +11,13 @@ describe('normalizeNumberInput', () => {
     expect(normalizeNumberInput('$1,659', { decimalDigits: 2 })).toBe('1659')
   })
 
+  it('does not take a small decimal for grouped digits', () => {
+    expect(normalizeNumberInput('0.125', { decimalDigits: 2 })).toBe('0.125')
+    expect(normalizeNumberInput('1234,567', { decimalDigits: 2 })).toBe(
+      '1234.567',
+    )
+  })
+
   it('normalizes pasted European currency values', () => {
     expect(normalizeNumberInput('-\u20ac1.659,84', { decimalDigits: 2 })).toBe(
       '-1659.84',

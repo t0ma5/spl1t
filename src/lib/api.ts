@@ -40,6 +40,7 @@ import {
 } from '@/lib/group-lifecycle'
 import { forgetGroupMeta, peekGroupMeta, readGroupMeta } from '@/lib/group-meta'
 import { hashGroupPin, isCurrentPinHash, pinMatchesHash } from '@/lib/group-pin'
+import { GROUP_CHANGED, groupSettingsKey } from '@/lib/group-settings-key'
 import { getCategoryById, SEEDED_CATEGORIES } from '@/lib/kv/categories'
 import {
   ActivityType,
@@ -703,14 +704,29 @@ export class ParticipantsHaveExpensesError extends Error {
   }
 }
 
+/** The group's settings are not the ones the form was opened with. */
+export class GroupChangedError extends Error {
+  constructor() {
+    super(GROUP_CHANGED)
+  }
+}
+
 export async function updateGroup(
   groupId: string,
   groupFormValues: GroupFormValues,
   participantId?: string,
+  /** Fingerprint of the settings the form was opened with. */
+  settingsKey?: string,
 ) {
   return withGroupWrite(
     groupId,
     async (group) => {
+      if (
+        settingsKey !== undefined &&
+        settingsKey !== (await groupSettingsKey(group))
+      ) {
+        throw new GroupChangedError()
+      }
       appendActivity(group, ActivityType.UPDATE_GROUP, {
         participantId: actingParticipant(group.participants, participantId),
       })

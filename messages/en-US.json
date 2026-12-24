@@ -192,7 +192,8 @@
       "cancel": "Cancel",
       "delete": "Delete group",
       "deleteConfirm": "Soft-delete this group? You can restore it within 30 days.",
-      "deleted": "Group scheduled for deletion"
+      "deleted": "Group scheduled for deletion",
+      "changed": "Someone else changed this group in the meantime, so nothing was saved. The form now shows the latest version: make your change again."
     },
     "GroupSettings": {
       "title": "Group settings",

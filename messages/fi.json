@@ -135,7 +135,8 @@
       "cancel": "Peruuta",
       "delete": "Delete group",
       "deleteConfirm": "Soft-delete this group? You can restore it within 30 days.",
-      "deleted": "Group scheduled for deletion"
+      "deleted": "Group scheduled for deletion",
+      "changed": "Joku muu muokkasi ryhmää sillä välin, joten mitään ei tallennettu. Lomake näyttää nyt uusimman version: tee muutoksesi uudelleen."
     },
     "PinField": {
       "title": "Group PIN",
