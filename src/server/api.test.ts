@@ -160,9 +160,9 @@ describe('API', () => {
           { groupId: group.groupId, pin: '000000' },
           { headers: { 'cf-connecting-ip': address } },
         )
-      // 8 failures are allowed per address; the 9th is locked out.
+      // 5 failures are allowed per address; the 6th is locked out.
       const attempts = await Promise.all([
-        ...Array.from({ length: 9 }, () => from('203.0.113.1')),
+        ...Array.from({ length: 6 }, () => from('203.0.113.1')),
         ...Array.from({ length: 3 }, () => from('203.0.113.2')),
       ])
       const codes = (start: number, end: number) =>
@@ -170,11 +170,11 @@ describe('API', () => {
           .slice(start, end)
           .map((attempt) => attempt.error?.code)
           .sort()
-      expect(codes(0, 9)).toEqual([
+      expect(codes(0, 6)).toEqual([
         'TOO_MANY_REQUESTS',
-        ...Array.from({ length: 8 }, () => 'UNAUTHORIZED'),
+        ...Array.from({ length: 5 }, () => 'UNAUTHORIZED'),
       ])
-      expect(codes(9, 12)).toEqual(
+      expect(codes(6, 9)).toEqual(
         Array.from({ length: 3 }, () => 'UNAUTHORIZED'),
       )
     })
@@ -191,7 +191,7 @@ describe('API', () => {
           { headers },
         )
       // A new forged address on every request buys no new attempts.
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 5; i++) {
         const attempt = await guess({
           'x-forwarded-for': `198.51.100.${i}`,
           'x-real-ip': `198.51.100.${i}`,
@@ -340,6 +340,44 @@ describe('API', () => {
         expect(storedPinHash(group.groupId)).toBe(upgraded)
       },
     )
+
+    it('takes 10 wrong PINs a day from all addresses together', async () => {
+      const group = await createTestGroup()
+      const cookie = await setPin(group)
+      const enter = (address: number, pin: string) =>
+        mutate(
+          'groups.verifyPin',
+          { groupId: group.groupId, pin },
+          { headers: { 'cf-connecting-ip': `203.0.113.${address}` } },
+        )
+      // Right ones do not count.
+      for (let i = 0; i < 12; i++)
+        expect((await enter(100 + i, TEST_PIN)).status).toBe(200)
+      for (let i = 0; i < 9; i++)
+        expect((await enter(i, '000000')).error?.code).toBe('UNAUTHORIZED')
+      // Not even as the last try before the lock.
+      expect((await enter(50, TEST_PIN)).status).toBe(200)
+      expect((await enter(9, '000000')).error?.code).toBe('UNAUTHORIZED')
+      expect((await enter(51, TEST_PIN)).error).toEqual({
+        code: 'TOO_MANY_REQUESTS',
+        message: 'pinGroupLocked',
+      })
+
+      // Someone already in sets a new PIN, which works at once.
+      const changed = await mutate(
+        'groups.update',
+        {
+          groupId: group.groupId,
+          groupFormValues: groupForm(group, {
+            currentPin: TEST_PIN,
+            newPin: '135791',
+          }),
+        },
+        { cookie },
+      )
+      expect(changed.error).toBeUndefined()
+      expect((await enter(51, '135791')).status).toBe(200)
+    })
 
     it('needs the current PIN to change or remove it', async () => {
       const group = await createTestGroup()
@@ -504,7 +542,7 @@ describe('API', () => {
         'stats.rows, a later page': 2,
         'expenses.update': 5,
         'expenses.delete': 5,
-        verifyPin: 4,
+        verifyPin: 5,
       })
     })
   })

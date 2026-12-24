@@ -425,9 +425,10 @@
     }
   },
   "GroupPin": {
-    "tooManyAttempts": "Liian monta yritystä. Odota muutama minuutti ja yritä uudelleen.",
+    "tooManyAttempts": "Liian monta yritystä. Yritä uudelleen tunnin kuluttua.",
     "invalidFormat": "PIN-koodissa on oltava 4–8 numeroa.",
-    "unexpectedError": "PIN-koodin tarkistaminen epäonnistui. Tarkista yhteys ja yritä uudelleen."
+    "unexpectedError": "PIN-koodin tarkistaminen epäonnistui. Tarkista yhteys ja yritä uudelleen.",
+    "groupLocked": "Ryhmään on syötetty liian monta väärää PIN-koodia, joten se ei ota uusia vastaan enintään 24 tuntiin. Ryhmässä jo oleva voi asettaa asetuksissa uuden PIN-koodin, joka toimii heti."
   },
   "PaymentMethods": {
     "pay": "Maksa",

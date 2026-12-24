@@ -16,6 +16,7 @@ import {
 } from '@/lib/group-access-token'
 import { PENDING_CREATE_DELETED_AT } from '@/lib/group-lifecycle'
 import { readGroupMeta } from '@/lib/group-meta'
+import { PIN_GROUP_LOCKED } from '@/lib/pin-attempt'
 import {
   currentRequest,
   readCookie,
@@ -24,9 +25,10 @@ import {
 } from '@/server/request-context'
 import { TRPCError } from '@trpc/server'
 
-const PIN_WINDOW_MS = 15 * 60 * 1000
-const PIN_MAX_FAILURES = 8
-const PIN_LOCK_MS = 15 * 60 * 1000
+// Per address and group: 5 wrong PINs, then an hour's wait.
+const PIN_WINDOW_MS = 60 * 60 * 1000
+const PIN_MAX_FAILURES = 5
+const PIN_LOCK_MS = 60 * 60 * 1000
 
 /**
  * Whether the current request carries a valid unlock cookie for the group.
@@ -77,25 +79,27 @@ export async function setUnlockCookie(groupId: string, pinHash: string) {
   )
 }
 
-// Across all addresses. The per-address limit alone does not stop an attacker
-// who rotates IPs (an IPv6 /64 is plenty). 200 guesses a day keeps a 6-digit
-// PIN out of reach; the cost is that a flood can block new unlocks of one
-// group for a day. Devices already unlocked keep their cookie.
+// Across all addresses, because an attacker can use many: 10 wrong PINs in a
+// day. Right ones are taken back, see acceptPin. The cost is that someone with
+// the link can keep new devices out for a day. Devices already unlocked are not
+// affected, and setting a new PIN on one of them lifts the lock.
 const PIN_GROUP_KEY = '*'
 const PIN_GROUP_WINDOW_MS = 24 * 60 * 60 * 1000
-const PIN_GROUP_MAX_ATTEMPTS = 200
+const PIN_GROUP_MAX_ATTEMPTS = 10
 const PIN_GROUP_LOCK_MS = 24 * 60 * 60 * 1000
 
-export async function beginPinAttempt(groupId: string) {
+/**
+ * Counts a try before the PIN is checked. A `member` is already in the group
+ * and only confirms the PIN to change it: the limit of the address is enough,
+ * and a lock of the group must not keep them from setting a new PIN.
+ */
+export async function beginPinAttempt(groupId: string, member = false) {
   // Without a PIN there is nothing to guess, and nothing to write.
   if (!(await readGroupMeta(groupId))?.pinHash) return
   const { clientKey } = requireRequest()
   const now = Date.now()
-  const refuse = () => {
-    throw new TRPCError({
-      code: 'TOO_MANY_REQUESTS',
-      message: 'Too many PIN attempts. Try again later.',
-    })
+  const refuse = (message: string) => {
+    throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message })
   }
   // The address first: one that is locked no longer counts for the group.
   const state = await getRepository().reservePinAttempt(
@@ -108,7 +112,9 @@ export async function beginPinAttempt(groupId: string) {
       lockMs: PIN_LOCK_MS,
     },
   )
-  if (state.failCount > PIN_MAX_FAILURES) refuse()
+  if (state.failCount > PIN_MAX_FAILURES)
+    refuse('Too many PIN attempts. Try again later.')
+  if (member) return
   const groupState = await getRepository().reservePinAttempt(
     groupId,
     PIN_GROUP_KEY,
@@ -119,7 +125,7 @@ export async function beginPinAttempt(groupId: string) {
       lockMs: PIN_GROUP_LOCK_MS,
     },
   )
-  if (groupState.failCount > PIN_GROUP_MAX_ATTEMPTS) refuse()
+  if (groupState.failCount > PIN_GROUP_MAX_ATTEMPTS) refuse(PIN_GROUP_LOCKED)
 }
 
 const HOUR_MS = 60 * 60 * 1000
@@ -208,7 +214,27 @@ export async function countPeople(groupId: string): Promise<number> {
   return (await readGroupMeta(groupId))?.participants.length ?? 0
 }
 
-export async function clearPinFailures(groupId: string) {
+/** The PIN was right: this try does not count against the group. */
+export async function acceptPin(groupId: string) {
+  await clearPinFailures(groupId)
+  await getRepository().releasePinAttempt(
+    groupId,
+    PIN_GROUP_KEY,
+    PIN_GROUP_MAX_ATTEMPTS,
+  )
+}
+
+/** The group has another PIN or none now: guesses at the old one are void. */
+export async function forgetPinAttempts(groupId: string) {
+  await clearPinFailures(groupId)
+  await getRepository().putPinAttempt(groupId, PIN_GROUP_KEY, {
+    failCount: 0,
+    windowStart: Date.now(),
+    lockedUntil: null,
+  })
+}
+
+async function clearPinFailures(groupId: string) {
   const { clientKey } = requireRequest()
   await getRepository().putPinAttempt(groupId, clientKey, {
     failCount: 0,

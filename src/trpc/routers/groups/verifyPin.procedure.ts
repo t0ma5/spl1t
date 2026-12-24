@@ -1,9 +1,5 @@
 import { verifyGroupPin } from '@/lib/api'
-import {
-  beginPinAttempt,
-  clearPinFailures,
-  setUnlockCookie,
-} from '@/lib/group-access'
+import { acceptPin, beginPinAttempt, setUnlockCookie } from '@/lib/group-access'
 import { baseProcedure } from '@/trpc/init'
 import { TRPCError } from '@trpc/server'
 import * as z from 'zod'
@@ -27,7 +23,7 @@ export const verifyGroupPinProcedure = baseProcedure
     }
     // A group without a PIN has no count to clear and needs no cookie.
     if (pinHash) {
-      await clearPinFailures(groupId)
+      await acceptPin(groupId)
       // The hash as stored now: an old-format one was just replaced.
       await setUnlockCookie(groupId, pinHash)
     }

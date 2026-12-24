@@ -8,8 +8,8 @@ import {
   assertGroupEditLimit,
   assertGroupUnlocked,
   beginPinAttempt,
-  clearPinFailures,
   countPeople,
+  forgetPinAttempts,
   setUnlockCookie,
 } from '@/lib/group-access'
 import { readGroupMeta } from '@/lib/group-meta'
@@ -52,7 +52,7 @@ export const updateGroupProcedure = baseProcedure
               message: 'Current PIN required',
             })
           }
-          await beginPinAttempt(groupId)
+          await beginPinAttempt(groupId, true)
           const matches = await pinMatchesHash(
             groupFormValues.currentPin,
             groupId,
@@ -81,12 +81,12 @@ export const updateGroupProcedure = baseProcedure
         throw error
       }
       if (groupFormValues.newPin) {
-        await clearPinFailures(groupId)
+        await forgetPinAttempts(groupId)
         // The cookie is bound to the hash just stored.
         const pinHash = (await readGroupMeta(groupId))?.pinHash
         if (pinHash) await setUnlockCookie(groupId, pinHash)
       } else if (groupFormValues.clearPin) {
-        await clearPinFailures(groupId)
+        await forgetPinAttempts(groupId)
       }
     },
   )

@@ -2289,6 +2289,19 @@ export const d1Repository: GroupRepository = {
     return meta.changes > 0
   },
 
+  async releasePinAttempt(groupId, clientKey, maxFailures) {
+    const db = await getD1()
+    await db
+      .prepare(
+        `UPDATE pin_attempts SET
+           fail_count = MAX(fail_count - 1, 0),
+           locked_until = CASE WHEN fail_count - 1 < ? THEN NULL ELSE locked_until END
+         WHERE group_id = ? AND client_key = ?`,
+      )
+      .bind(maxFailures, groupId, clientKey)
+      .run()
+  },
+
   async putPinAttempt(groupId, clientKey, state: PinAttemptState) {
     const db = await getD1()
     await db

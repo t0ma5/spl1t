@@ -750,6 +750,12 @@ export function createMemoryRepository(
       rowShares.set(key, used + rows)
       return true
     },
+    async releasePinAttempt(groupId, clientKey, maxFailures) {
+      const state = pinAttempts.get(`${groupId}:${clientKey}`)
+      if (!state) return
+      state.failCount = Math.max(state.failCount - 1, 0)
+      if (state.failCount < maxFailures) state.lockedUntil = null
+    },
     async putPinAttempt(groupId, clientKey, state) {
       pinAttempts.set(`${groupId}:${clientKey}`, { ...state })
     },

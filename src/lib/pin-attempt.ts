@@ -1,5 +1,8 @@
 import type { PinAttemptState } from '@/lib/db/repository'
 
+/** What the API answers when a group takes no more PINs for a day. */
+export const PIN_GROUP_LOCKED = 'pinGroupLocked'
+
 export type PinAttemptLimits = {
   windowMs: number
   maxFailures: number

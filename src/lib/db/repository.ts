@@ -336,6 +336,15 @@ export interface GroupRepository {
    * they do not fit under `max`.
    */
   reserveRows(share: RowShare, rows: number, max: number): Promise<boolean>
+  /**
+   * Take back one try counted by reservePinAttempt: the PIN was right. Also
+   * ends a lock that this try started, when it was the last of `maxFailures`.
+   */
+  releasePinAttempt(
+    groupId: string,
+    clientKey: string,
+    maxFailures: number,
+  ): Promise<void>
   putPinAttempt(
     groupId: string,
     clientKey: string,

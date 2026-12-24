@@ -644,9 +644,10 @@
     "placeholder": "PIN",
     "unlock": "Unlock",
     "incorrect": "Incorrect PIN. Try again.",
-    "tooManyAttempts": "Too many attempts. Wait a few minutes and try again.",
+    "tooManyAttempts": "Too many attempts. Try again in an hour.",
     "invalidFormat": "The PIN must be 4 to 8 digits.",
-    "unexpectedError": "Could not check the PIN. Check your connection and try again."
+    "unexpectedError": "Could not check the PIN. Check your connection and try again.",
+    "groupLocked": "Too many wrong PINs for this group, so it takes no more for up to 24 hours. Someone who is already in can set a new PIN in the settings; that works at once."
   },
   "SchemaErrors": {
     "recurrenceInterval": "Enter a whole number from 1 to 365.",
